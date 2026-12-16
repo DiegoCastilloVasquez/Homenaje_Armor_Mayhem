@@ -107,7 +107,7 @@ La clase base `Entidad` centraliza:
 
 - **Física**: gravedad, fricción (suelo/aire), aceleración y velocidad máxima.
 - **Colisiones AABB** con plataformas (horizontales y verticales).
-- **Límites del mundo**: `aplicarLimitesDelMundo()` restringe la posición a los bordes del mapa (`MAPA_ANCHO` × `MAPA_ALTO`). Los muros laterales y el techo detienen a la entidad, y caer por debajo del mapa provoca la muerte.
+- **Límites del mundo**: `aplicarLimitesDelMundo()` restringe la posición a los bordes del mapa (`MAPA_ANCHO` × `MAPA_ALTO`). Los muros laterales y el techo detienen a la entidad, y si una entidad cae al vacío se la reposiciona sobre el suelo principal.
 - **Disparo**: proyectil con ángulo calculado hacia el punto de apuntado.
 - **Ciclo de vida**: `recibirDaño()` → `morir()` → partículas + callback de frag → `reaparecer()` en un punto aleatorio.
 

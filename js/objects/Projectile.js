@@ -19,10 +19,4 @@ export class Proyectil {
         ctx.fill();
         ctx.closePath();
     }
-
-    actualizar(dt, ctx) {
-        this.dibujar(ctx);
-        this.posicion.x += this.velocidad.x * dt;
-        this.posicion.y += this.velocidad.y * dt;
-    }
 }

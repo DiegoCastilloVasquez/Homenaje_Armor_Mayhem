@@ -10,8 +10,8 @@
 // superior. Saltos de 100-110px (máx. del juego ~163px) y espacio
 // libre de 80px bajo cada plataforma (> altura del jugador, 60px).
 // ============================================================
-import { MAPA_ANCHO, MAPA_ALTO } from './constants.js';
-import { Plataforma } from './objects/Platform.js';
+import { MAPA_ANCHO, MAPA_ALTO } from './constants.js?v=4.0';
+import { Plataforma } from './objects/Platform.js?v=4.0';
 
 export function crearPlataformas() {
     return [

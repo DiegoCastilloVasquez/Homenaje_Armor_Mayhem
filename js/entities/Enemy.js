@@ -1,36 +1,37 @@
 // ============================================================
 // CLASE ENEMIGO (BOT)
 // ============================================================
-import { VEL_PROYECTIL, VEL_SALTO } from '../constants.js';
-import { CONFIG_DIFICULTAD } from '../constants.js';
-import { Entidad } from './Entity.js';
-import { Proyectil } from '../objects/Projectile.js';
+import { VEL_SALTO, CONFIG_DIFICULTAD } from '../constants.js?v=4.0';
+import { Entidad } from './Entity.js?v=4.0';
 
 export class Enemigo extends Entidad {
     constructor(props, refs = {}) {
         super(props);
         this.refs = refs;
-        this.apuntado = { x: 0, y: 0 };
+        this.apuntado = { x: props.x, y: props.y + props.alto / 2 };
         this.rangoDeVision = 500;
         this.rangoDeAtaque = 400;
         this.contadorDecision = 0;
+        this.direccionInactiva = Math.random() > 0.5 ? 1 : -1;
         this.contadorStrafe = 0;
         this.direccionStrafe = 1;
-        this.tiempoSinProyectil = 0;
-        this.ultimoProyectilCercano = null;
+        this._dificultadAplicada = null;
 
         this._actualizarConfig();
-        this.arma.cadencia = this.config.cadencia;
     }
 
     _actualizarConfig() {
-        this.config = CONFIG_DIFICULTAD[this.refs.dificultadActual || 'medio'];
+        const dif = this.refs.dificultadActual || 'medio';
+        if (this._dificultadAplicada === dif && this.config) return;
+        this._dificultadAplicada = dif;
+        this.config = CONFIG_DIFICULTAD[dif] || CONFIG_DIFICULTAD.medio;
         this.velocidadMax = this.config.velocidad;
+        this.arma.cadencia = this.config.cadencia;
     }
 
-    actualizar(dt, ctx, plataformas) {
+    actualizar(dt, plataformas) {
         this._actualizarConfig();
-        super.actualizar(dt, ctx, plataformas);
+        super.actualizar(dt, plataformas);
         if (this.muerto) return;
 
         const jugador = this.refs.jugador;
@@ -38,43 +39,17 @@ export class Enemigo extends Entidad {
 
         this.apuntado.x = jugador.posicion.x + jugador.ancho / 2;
         this.apuntado.y = jugador.posicion.y + jugador.alto / 2;
-        this.tiempoSinProyectil += dt;
-        this.tomarDecisiones(dt);
+        this.tomarDecisiones(dt, plataformas);
     }
 
-    disparar() {
-        const config = this.config;
+    disparar(plataformas) {
         if (this.arma.ultimoDisparo > this.arma.cadencia) {
-            if (Math.random() > config.precision) {
-                this.arma.ultimoDisparo = 0;
-                const centroX = this.posicion.x + this.ancho / 2;
-                const centroY = this.posicion.y + this.alto / 2;
-                const desviacion = (Math.random() - 0.5) * 0.4;
-                const angulo = Math.atan2(this.apuntado.y - centroY, this.apuntado.x - centroX) + desviacion;
-                const velX = Math.cos(angulo) * VEL_PROYECTIL;
-                const velY = Math.sin(angulo) * VEL_PROYECTIL;
-                if (this.arma.listaProyectiles) {
-                    this.arma.listaProyectiles.push(new Proyectil({
-                        x: centroX + Math.cos(angulo) * this.arma.longitudCanon,
-                        y: centroY + Math.sin(angulo) * this.arma.longitudCanon,
-                        velX, velY,
-                        color: 'yellow',
-                        propietario: this,
-                        daño: config.daño
-                    }));
-                }
-                return;
-            }
-            super.disparar();
-            const lista = this.arma.listaProyectiles;
-            if (lista && lista.length > 0) {
-                const ultimo = lista[lista.length - 1];
-                if (ultimo) ultimo.daño = config.daño;
-            }
+            const desviacion = Math.random() > this.config.precision ? (Math.random() - 0.5) * 0.4 : 0;
+            super.disparar(plataformas, this.config.daño, desviacion);
         }
     }
 
-    tomarDecisiones(dt) {
+    tomarDecisiones(dt, plataformas) {
         const config = this.config;
         const jugador = this.refs.jugador;
         if (!jugador) return;
@@ -83,81 +58,93 @@ export class Enemigo extends Entidad {
         const distanciaY = jugador.posicion.y - this.posicion.y;
         const distanciaTotal = Math.sqrt(distanciaX * distanciaX + distanciaY * distanciaY);
 
-        if (jugador.muerto) {
+        if (jugador.muerto || distanciaTotal > this.rangoDeVision) {
             this.comportamientoInactivo(dt);
             return;
         }
 
-        if (distanciaTotal > this.rangoDeVision) {
-            this.velocidad.x *= Math.pow(0.8, dt);
+        if (this.intentarEsquivar(dt)) {
             return;
         }
 
-        this.intentarEsquivar(dt, config);
-
         if (this.salud < this.saludMaxima * (config.retiradaUmbral / 100) && distanciaTotal < 300) {
-            this.comportamientoRetirada(distanciaX, dt);
+            this.comportamientoRetirada(distanciaX, plataformas);
             return;
         }
 
         if (jugador.salud < jugador.saludMaxima * 0.3 && distanciaTotal < 400) {
-            this.comportamientoAgresivo(distanciaX, distanciaY, distanciaTotal, dt, config);
+            this.comportamientoAgresivo(distanciaX, distanciaY, dt, config, plataformas);
             return;
         }
 
-        this.comportamientoCombate(distanciaX, distanciaY, distanciaTotal, dt, config);
+        this.comportamientoCombate(distanciaX, distanciaY, distanciaTotal, dt, config, plataformas);
     }
 
     comportamientoInactivo(dt) {
-        if (this.enElSuelo && Math.random() < 0.005 * dt) {
+        if (this.enElSuelo && (this.bloqueadoHorizontal || Math.random() < 0.005 * dt)) {
             this.velocidad.y = VEL_SALTO;
         }
         this.contadorDecision += dt;
-        if (this.contadorDecision >= 120) {
+        if (this.bloqueadoHorizontal) {
             this.contadorDecision = 0;
-            this.velocidad.x = Math.random() > 0.5 ? this.config.velocidad * 0.5 : -this.config.velocidad * 0.5;
+            this.direccionInactiva *= -1;
+        } else if (this.contadorDecision >= 120) {
+            this.contadorDecision = 0;
+            this.direccionInactiva = Math.random() > 0.5 ? 1 : -1;
         }
+        this.velocidad.x = this.direccionInactiva * this.velocidadMax * 0.5;
     }
 
-    intentarEsquivar(dt, config) {
+    intentarEsquivar(dt) {
         const proyectilMasCercano = this.encontrarProyectilCercano();
-        if (!proyectilMasCercano) return;
+        if (!proyectilMasCercano) return false;
 
+        const centroX = this.posicion.x + this.ancho / 2;
+        const centroY = this.posicion.y + this.alto / 2;
         const distAlProyectil = Math.sqrt(
-            (proyectilMasCercano.posicion.x - this.posicion.x) ** 2 +
-            (proyectilMasCercano.posicion.y - this.posicion.y) ** 2
+            (proyectilMasCercano.posicion.x - centroX) ** 2 +
+            (proyectilMasCercano.posicion.y - centroY) ** 2
         );
 
         if (distAlProyectil < 150) {
-            if (proyectilMasCercano.velocidad.x > 0 && this.posicion.x < proyectilMasCercano.posicion.x) {
-                this.velocidad.x = -this.config.velocidad * 1.5;
-            } else if (proyectilMasCercano.velocidad.x < 0 && this.posicion.x > proyectilMasCercano.posicion.x) {
-                this.velocidad.x = this.config.velocidad * 1.5;
+            let esquivando = false;
+
+            if (proyectilMasCercano.velocidad.x > 0 && centroX > proyectilMasCercano.posicion.x) {
+                this.velocidad.x = this.velocidadMax * 1.5;
+                esquivando = true;
+            } else if (proyectilMasCercano.velocidad.x < 0 && centroX < proyectilMasCercano.posicion.x) {
+                this.velocidad.x = -this.velocidadMax * 1.5;
+                esquivando = true;
             }
 
-            const difY = Math.abs(proyectilMasCercano.posicion.y - (this.posicion.y + this.alto / 2));
-            if (difY < 40 && this.enElSuelo && Math.random() < 0.3) {
+            const difY = Math.abs(proyectilMasCercano.posicion.y - centroY);
+            if (difY < 40 && this.enElSuelo && Math.random() < this.config.probabilidadEsquivar * 0.5 * dt) {
                 this.velocidad.y = VEL_SALTO;
+                esquivando = true;
             }
 
-            this.tiempoSinProyectil = 0;
+            return esquivando;
         }
+
+        return false;
     }
 
     encontrarProyectilCercano() {
         const proyectiles = this.refs.proyectiles;
         if (!proyectiles) return null;
 
+        const centroX = this.posicion.x + this.ancho / 2;
+        const centroY = this.posicion.y + this.alto / 2;
         let masCercano = null;
         let menorDistancia = 200;
 
         for (const p of proyectiles) {
             if (p.propietario === this) continue;
-            const dx = p.posicion.x - this.posicion.x;
-            const dy = p.posicion.y - this.posicion.y;
+            const dx = p.posicion.x - centroX;
+            const dy = p.posicion.y - centroY;
             const dist = Math.sqrt(dx * dx + dy * dy);
 
-            const seAcerca = (dx * p.velocidad.x < 0) || (dy * p.velocidad.y < 0);
+            const seAcerca = (dx * p.velocidad.x + dy * p.velocidad.y) < 0;
             if (dist < menorDistancia && seAcerca) {
                 menorDistancia = dist;
                 masCercano = p;
@@ -166,32 +153,32 @@ export class Enemigo extends Entidad {
         return masCercano;
     }
 
-    comportamientoRetirada(distanciaX, dt) {
+    comportamientoRetirada(distanciaX, plataformas) {
+        if (this.bloqueadoHorizontal && this.enElSuelo) {
+            this.velocidad.y = VEL_SALTO;
+        }
+
         if (distanciaX > 0) {
-            this.velocidad.x = -this.config.velocidad * 0.8;
+            this.velocidad.x = -this.velocidadMax * 0.8;
         } else {
-            this.velocidad.x = this.config.velocidad * 0.8;
+            this.velocidad.x = this.velocidadMax * 0.8;
         }
 
-        if (Math.abs(this.velocidad.x) < 0.5 && this.enElSuelo) {
-            this.velocidad.y = VEL_SALTO;
-        }
-
-        this.disparar();
+        this.disparar(plataformas);
     }
 
-    comportamientoAgresivo(distanciaX, distanciaY, distanciaTotal, dt, config) {
+    comportamientoAgresivo(distanciaX, distanciaY, dt, config, plataformas) {
         const direccion = distanciaX > 0 ? 1 : -1;
-        this.velocidad.x = direccion * config.velocidad * 1.3;
+        this.velocidad.x = direccion * this.velocidadMax * 1.3;
 
-        if (this.enElSuelo && (distanciaY < -60 || Math.abs(distanciaX) > 200) && Math.random() < config.saltoProbabilidad * dt) {
+        if (this.enElSuelo && (distanciaY < -60 || this.bloqueadoHorizontal || Math.abs(distanciaX) > 200) && Math.random() < config.saltoProbabilidad * dt) {
             this.velocidad.y = VEL_SALTO;
         }
 
-        this.disparar();
+        this.disparar(plataformas);
     }
 
-    comportamientoCombate(distanciaX, distanciaY, distanciaTotal, dt, config) {
+    comportamientoCombate(distanciaX, distanciaY, distanciaTotal, dt, config, plataformas) {
         this.contadorStrafe += dt;
         if (this.contadorStrafe >= config.strafeIntervalo) {
             this.contadorStrafe = 0;
@@ -206,21 +193,21 @@ export class Enemigo extends Entidad {
 
         if (lejosDelJugador) {
             const direccion = distanciaX > 0 ? 1 : -1;
-            this.velocidad.x = direccion * config.velocidad;
+            this.velocidad.x = direccion * this.velocidadMax;
         } else if (cercaDelJugador) {
-            this.velocidad.x = this.direccionStrafe * config.velocidad * 0.7;
+            this.velocidad.x = this.direccionStrafe * this.velocidadMax * 0.7;
         } else {
             const direccionJugador = distanciaX > 0 ? 1 : -1;
-            this.velocidad.x = (this.direccionStrafe * config.velocidad * 0.5) + (direccionJugador * config.velocidad * 0.3);
+            this.velocidad.x = (this.direccionStrafe * this.velocidadMax * 0.5) + (direccionJugador * this.velocidadMax * 0.3);
         }
 
-        const estaBloqueado = Math.abs(this.velocidad.x) < 0.5 && Math.abs(distanciaX) > 30;
+        const estaBloqueado = this.bloqueadoHorizontal && Math.abs(distanciaX) > 30;
         if (this.enElSuelo && (distanciaY < -50 || estaBloqueado) && Math.random() < config.saltoProbabilidad * dt) {
             this.velocidad.y = VEL_SALTO;
         }
 
         if (distanciaTotal < this.rangoDeAtaque) {
-            this.disparar();
+            this.disparar(plataformas);
         }
     }
 }

@@ -3,7 +3,6 @@
 // ============================================================
 export class Input {
     constructor() {
-        this.teclas = {};
 
         // Teclas P1 (WASD + disparo S)
         this.teclasP1 = {
@@ -33,8 +32,29 @@ export class Input {
             horario: { presionada: false, codigo: 'KeyO' }
         };
 
-        // Estado del ratón
-        this.raton = { x: 0, y: 0, presionado: false };
+        // Estado del ratón con coordenadas de pantalla y conversión dinámica a coordenadas del mundo
+        this.raton = {
+            pantallaX: typeof window !== 'undefined' ? window.innerWidth / 2 : 0,
+            pantallaY: typeof window !== 'undefined' ? window.innerHeight / 2 : 0,
+            _camara: null,
+            get x() {
+                const zoom = this._camara ? this._camara.zoom : 1;
+                return this.pantallaX / zoom + (this._camara ? this._camara.x : 0);
+            },
+            set x(val) {
+                const zoom = this._camara ? this._camara.zoom : 1;
+                this.pantallaX = (val - (this._camara ? this._camara.x : 0)) * zoom;
+            },
+            get y() {
+                const zoom = this._camara ? this._camara.zoom : 1;
+                return this.pantallaY / zoom + (this._camara ? this._camara.y : 0);
+            },
+            set y(val) {
+                const zoom = this._camara ? this._camara.zoom : 1;
+                this.pantallaY = (val - (this._camara ? this._camara.y : 0)) * zoom;
+            },
+            presionado: false
+        };
     }
 
     configurarEventos(estadoJuego, camara, lienzo, refs) {
@@ -42,7 +62,6 @@ export class Input {
 
         document.addEventListener('keydown', (e) => {
             const tecla = e.code;
-            self.teclas[tecla] = true;
 
             // P1
             if (tecla === self.teclasP1.izquierda.codigo) self.teclasP1.izquierda.presionada = true;
@@ -64,23 +83,25 @@ export class Input {
             if (tecla === self.teclasRotacionP2.antihorario.codigo) self.teclasRotacionP2.antihorario.presionada = true;
             if (tecla === self.teclasRotacionP2.horario.codigo) self.teclasRotacionP2.horario.presionada = true;
 
-            // Saltos
-            if (tecla === self.teclasP1.saltar.codigo && refs.jugador && estadoJuego.pantalla === 'jugando') {
-                e.preventDefault();
-                refs.jugador.saltar();
-            }
-            if (tecla === self.teclasP2.saltar.codigo && refs.jugador2 && estadoJuego.pantalla === 'jugando') {
-                e.preventDefault();
-                refs.jugador2.saltar();
-            }
-            if (tecla === 'KeyW' || tecla === 'KeyI') {
-                e.preventDefault();
+            // Saltos (evitar repetición automática del SO y solo prevenir default en partida)
+            if (estadoJuego.pantalla === 'jugando') {
+                if (tecla === self.teclasP1.saltar.codigo) {
+                    e.preventDefault();
+                    if (!e.repeat && refs.jugador) {
+                        refs.jugador.saltar();
+                    }
+                }
+                if (tecla === self.teclasP2.saltar.codigo) {
+                    e.preventDefault();
+                    if (!e.repeat && refs.jugador2) {
+                        refs.jugador2.saltar();
+                    }
+                }
             }
         });
 
         document.addEventListener('keyup', (e) => {
             const tecla = e.code;
-            self.teclas[tecla] = false;
 
             // P1
             if (tecla === self.teclasP1.izquierda.codigo) self.teclasP1.izquierda.presionada = false;
@@ -103,14 +124,16 @@ export class Input {
             if (tecla === self.teclasRotacionP2.horario.codigo) self.teclasRotacionP2.horario.presionada = false;
         });
 
+        this.raton._camara = camara;
+
         document.addEventListener('mousemove', (e) => {
             const rect = lienzo.getBoundingClientRect();
-            self.raton.x = (e.clientX - rect.left) + (camara?.x || 0);
-            self.raton.y = (e.clientY - rect.top) + (camara?.y || 0);
+            self.raton.pantallaX = e.clientX - rect.left;
+            self.raton.pantallaY = e.clientY - rect.top;
         });
 
         document.addEventListener('mousedown', (e) => {
-            if (e.button === 0) {
+            if (e.button === 0 && e.target === lienzo && estadoJuego.pantalla === 'jugando') {
                 self.raton.presionado = true;
             }
         });
@@ -121,8 +144,28 @@ export class Input {
             }
         });
 
-        document.addEventListener('contextmenu', (e) => {
+        window.addEventListener('blur', () => {
+            self.resetear();
+        });
+
+        lienzo.addEventListener('contextmenu', (e) => {
             e.preventDefault();
         });
+    }
+
+    resetear() {
+        this.teclasP1.izquierda.presionada = false;
+        this.teclasP1.derecha.presionada = false;
+        this.teclasP1.saltar.presionada = false;
+        this.teclasP1.disparar.presionada = false;
+        this.teclasP2.izquierda.presionada = false;
+        this.teclasP2.derecha.presionada = false;
+        this.teclasP2.saltar.presionada = false;
+        this.teclasP2.disparar.presionada = false;
+        this.teclasRotacionP1.antihorario.presionada = false;
+        this.teclasRotacionP1.horario.presionada = false;
+        this.teclasRotacionP2.antihorario.presionada = false;
+        this.teclasRotacionP2.horario.presionada = false;
+        this.raton.presionado = false;
     }
 }

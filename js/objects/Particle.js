@@ -1,7 +1,7 @@
 // ============================================================
 // CLASE PARTICULA
 // ============================================================
-import { GRAVEDAD } from '../constants.js';
+import { GRAVEDAD } from '../constants.js?v=4.0';
 
 export class Particula {
     constructor({ x, y, radio, color }) {
@@ -33,6 +33,6 @@ export class Particula {
         this.posicion.x += this.velocidad.x * dt;
         this.posicion.y += this.velocidad.y * dt;
         this.vida -= 2 * dt;
-        this.opacidad = this.vida / 100;
+        this.opacidad = Math.max(0, Math.min(1, this.vida / 100));
     }
 }

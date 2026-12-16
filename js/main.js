@@ -1,16 +1,16 @@
 // ============================================================
 // PUNTO DE ENTRADA PRINCIPAL - INICIALIZACIÓN Y BUCLE
 // ============================================================
-import { MAPA_ANCHO, MAPA_ALTO, LIMITE_FRAGS } from './constants.js';
-import { estadoJuego } from './state.js';
-import { Jugador } from './entities/Player.js';
-import { Jugador2 } from './entities/Player2.js';
-import { Enemigo } from './entities/Enemy.js';
-import { Particula } from './objects/Particle.js';
-import { Camara } from './camera.js';
-import { Input } from './input.js';
-import { crearPlataformas, puntosDeReaparicion } from './mapData.js';
-import { dibujarHUD } from './hud.js';
+import { MAPA_ANCHO, MAPA_ALTO, LIMITE_FRAGS, VEL_PROYECTIL } from './constants.js?v=4.0';
+import { estadoJuego } from './state.js?v=4.0';
+import { Jugador } from './entities/Player.js?v=4.0';
+import { Jugador2 } from './entities/Player2.js?v=4.0';
+import { Enemigo } from './entities/Enemy.js?v=4.0';
+import { Particula } from './objects/Particle.js?v=4.0';
+import { Camara } from './camera.js?v=4.0';
+import { Input } from './input.js?v=4.0';
+import { crearPlataformas, puntosDeReaparicion } from './mapData.js?v=4.0';
+import { dibujarHUD } from './hud.js?v=4.0';
 
 (function () {
     const lienzo = document.getElementById('gameCanvas');
@@ -22,6 +22,9 @@ import { dibujarHUD } from './hud.js';
     window.addEventListener('resize', () => {
         lienzo.width = window.innerWidth;
         lienzo.height = window.innerHeight;
+        if (estadoJuego.pantalla === 'jugando' || estadoJuego.pantalla === 'gameover') {
+            camara.actualizar(jugador, jugador2, lienzo, modoJuego);
+        }
     });
 
     const camara = new Camara();
@@ -51,7 +54,11 @@ import { dibujarHUD } from './hud.js';
             const f2 = estadoJuego.frags.jugador2;
             if (f1 >= LIMITE_FRAGS || f2 >= LIMITE_FRAGS) {
                 estadoJuego.pantalla = 'gameover';
-                textoResultado.innerText = f1 >= LIMITE_FRAGS ? '¡P1 GANA!' : '¡P2 GANA!';
+                if (f1 >= LIMITE_FRAGS && f2 >= LIMITE_FRAGS) {
+                    textoResultado.innerText = '¡EMPATE!';
+                } else {
+                    textoResultado.innerText = f1 >= LIMITE_FRAGS ? '¡P1 GANA!' : '¡P2 GANA!';
+                }
                 textoPuntos.innerText = `P1: ${f1}  |  P2: ${f2}`;
                 pantallaGameOver.style.display = 'flex';
             }
@@ -60,40 +67,42 @@ import { dibujarHUD } from './hud.js';
             const fe = estadoJuego.frags.enemigo;
             if (fj >= LIMITE_FRAGS || fe >= LIMITE_FRAGS) {
                 estadoJuego.pantalla = 'gameover';
-                textoResultado.innerText = fj >= LIMITE_FRAGS ? '¡VICTORIA!' : 'DERROTA';
+                if (fj >= LIMITE_FRAGS && fe >= LIMITE_FRAGS) {
+                    textoResultado.innerText = '¡EMPATE!';
+                } else {
+                    textoResultado.innerText = fj >= LIMITE_FRAGS ? '¡VICTORIA!' : 'DERROTA';
+                }
                 textoPuntos.innerText = `P1: ${fj}  |  BOT: ${fe}`;
                 pantallaGameOver.style.display = 'flex';
             }
         }
     }
 
-    function crearCallbackMuerte(propietario) {
-        return (asesino) => {
-            if (modoJuego === '2j') {
-                if (asesino === jugador) estadoJuego.frags.jugador++;
-                else if (asesino === jugador2) estadoJuego.frags.jugador2++;
-            } else {
-                if (asesino === jugador) estadoJuego.frags.jugador++;
-                else if (asesino === enemigo) estadoJuego.frags.enemigo++;
-            }
-            comprobarGameOver();
-        };
+    function alMorir(asesino) {
+        if (estadoJuego.pantalla !== 'jugando') return;
+
+        if (modoJuego === '2j') {
+            if (asesino === jugador) estadoJuego.frags.jugador++;
+            else if (asesino === jugador2) estadoJuego.frags.jugador2++;
+        } else {
+            if (asesino === jugador) estadoJuego.frags.jugador++;
+            else if (asesino === enemigo) estadoJuego.frags.enemigo++;
+        }
     }
 
     input.configurarEventos(estadoJuego, camara, lienzo, {
         get jugador() { return jugador; },
-        get jugador2() { return jugador2; },
-        get modoJuego() { return modoJuego; }
+        get jugador2() { return jugador2; }
     });
 
-    function reiniciarJuego(partidaTerminada = true) {
+    function reiniciarJuego() {
         estadoJuego.frags.jugador = 0;
         estadoJuego.frags.enemigo = 0;
         estadoJuego.frags.jugador2 = 0;
 
         if (modoJuego === '2j') {
             jugador = new Jugador({
-                x: 200, y: 400, ancho: 40, alto: 60, color: '#3498db', salud: 100,
+                x: 200, y: 380, ancho: 40, alto: 60, color: '#3498db', salud: 100,
                 listaProyectiles: proyectiles, listaParticulas: particulas
             }, false, {
                 teclasP1: input.teclasP1,
@@ -102,7 +111,7 @@ import { dibujarHUD } from './hud.js';
             });
 
             jugador2 = new Jugador2({
-                x: MAPA_ANCHO - 300, y: 400, ancho: 40, alto: 60, color: '#e74c3c', salud: 100,
+                x: MAPA_ANCHO - 300, y: 380, ancho: 40, alto: 60, color: '#e74c3c', salud: 100,
                 listaProyectiles: proyectiles, listaParticulas: particulas
             }, {
                 teclasP2: input.teclasP2,
@@ -111,11 +120,14 @@ import { dibujarHUD } from './hud.js';
 
             jugador.puntosDeReaparicion = puntosDeReaparicion;
             jugador2.puntosDeReaparicion = puntosDeReaparicion;
-            jugador.callbackMuerte = crearCallbackMuerte(jugador);
-            jugador2.callbackMuerte = crearCallbackMuerte(jugador2);
+            jugador.callbackMuerte = alMorir;
+            jugador2.callbackMuerte = alMorir;
+            jugador.objetivos = [jugador2];
+            jugador2.objetivos = [jugador];
+            enemigo = null;
         } else {
             jugador = new Jugador({
-                x: 200, y: 400, ancho: 40, alto: 60, color: '#3498db', salud: 100,
+                x: 200, y: 380, ancho: 40, alto: 60, color: '#3498db', salud: 100,
                 listaProyectiles: proyectiles, listaParticulas: particulas
             }, true, {
                 teclasP1: input.teclasP1,
@@ -124,7 +136,7 @@ import { dibujarHUD } from './hud.js';
             });
 
             enemigo = new Enemigo({
-                x: MAPA_ANCHO - 150, y: 400, ancho: 40, alto: 60, color: '#e74c3c', salud: 100,
+                x: MAPA_ANCHO - 150, y: 380, ancho: 40, alto: 60, color: '#e74c3c', salud: 100,
                 listaProyectiles: proyectiles, listaParticulas: particulas
             }, {
                 get jugador() { return jugador; },
@@ -134,20 +146,18 @@ import { dibujarHUD } from './hud.js';
 
             jugador.puntosDeReaparicion = puntosDeReaparicion;
             enemigo.puntosDeReaparicion = puntosDeReaparicion;
-            jugador.callbackMuerte = crearCallbackMuerte(jugador);
-            enemigo.callbackMuerte = crearCallbackMuerte(enemigo);
+            jugador.callbackMuerte = alMorir;
+            enemigo.callbackMuerte = alMorir;
+            jugador.objetivos = [enemigo];
+            enemigo.objetivos = [jugador];
+            jugador2 = null;
         }
 
         proyectiles.length = 0;
         particulas.length = 0;
         tiempoAnterior = performance.now();
-        input.raton.presionado = false;
-
-        if (partidaTerminada) {
-            estadoJuego.pantalla = 'jugando';
-            pantallaGameOver.style.display = 'none';
-            textoPuntos.innerText = '';
-        }
+        input.resetear();
+        camara.actualizar(jugador, jugador2, lienzo, modoJuego);
     }
 
     function buclePrincipal() {
@@ -160,76 +170,112 @@ import { dibujarHUD } from './hud.js';
         ctx.fillStyle = '#2c3e50';
         ctx.fillRect(0, 0, lienzo.width, lienzo.height);
 
-        if (estadoJuego.pantalla === 'jugando') {
-            camara.actualizar(jugador, jugador2, lienzo, modoJuego);
+        if (estadoJuego.pantalla === 'jugando' || estadoJuego.pantalla === 'gameover') {
+            const enJuego = estadoJuego.pantalla === 'jugando';
+
+            if (enJuego) {
+                if (jugador) {
+                    jugador.actualizar(dt, plataformas);
+                }
+
+                if (modoJuego === '2j') {
+                    if (jugador2) {
+                        jugador2.actualizar(dt, plataformas);
+                    }
+                } else if (enemigo) {
+                    enemigo.actualizar(dt, plataformas);
+                }
+
+                // Subpasos para evitar que los proyectiles atraviesen plataformas o jugadores con dt alto
+                const pasos = Math.max(1, Math.ceil((VEL_PROYECTIL * dt) / 8));
+                const pasoDt = dt / pasos;
+
+                for (let i = proyectiles.length - 1; i >= 0; i--) {
+                    const p = proyectiles[i];
+                    let eliminado = false;
+
+                    for (let paso = 0; paso < pasos; paso++) {
+                        p.posicion.x += p.velocidad.x * pasoDt;
+                        p.posicion.y += p.velocidad.y * pasoDt;
+
+                        if (p.posicion.x < 0 || p.posicion.x > MAPA_ANCHO || p.posicion.y < 0 || p.posicion.y > MAPA_ALTO) {
+                            eliminado = true;
+                            break;
+                        }
+
+                        let colisionPlataforma = false;
+                        for (const plat of plataformas) {
+                            if (p.posicion.x + p.radio > plat.posicion.x && p.posicion.x - p.radio < plat.posicion.x + plat.ancho &&
+                                p.posicion.y + p.radio > plat.posicion.y && p.posicion.y - p.radio < plat.posicion.y + plat.alto) {
+                                colisionPlataforma = true;
+                                break;
+                            }
+                        }
+
+                        if (colisionPlataforma) {
+                            for (let j = 0; j < 5; j++) {
+                                particulas.push(new Particula({ x: p.posicion.x, y: p.posicion.y, radio: Math.random() * 2, color: 'white' }));
+                            }
+                            eliminado = true;
+                            break;
+                        }
+
+                        if (jugador && p.propietario !== jugador && !jugador.muerto &&
+                            p.posicion.x + p.radio > jugador.posicion.x && p.posicion.x - p.radio < jugador.posicion.x + jugador.ancho &&
+                            p.posicion.y + p.radio > jugador.posicion.y && p.posicion.y - p.radio < jugador.posicion.y + jugador.alto) {
+                            for (let j = 0; j < 4; j++) {
+                                particulas.push(new Particula({ x: p.posicion.x, y: p.posicion.y, radio: Math.random() * 2 + 1, color: '#3498db' }));
+                            }
+                            jugador.recibirDaño(p.daño, p.propietario);
+                            eliminado = true;
+                            break;
+                        }
+
+                        const objetivo = modoJuego === '2j' ? jugador2 : enemigo;
+                        if (objetivo && p.propietario !== objetivo && !objetivo.muerto &&
+                            p.posicion.x + p.radio > objetivo.posicion.x && p.posicion.x - p.radio < objetivo.posicion.x + objetivo.ancho &&
+                            p.posicion.y + p.radio > objetivo.posicion.y && p.posicion.y - p.radio < objetivo.posicion.y + objetivo.alto) {
+                            for (let j = 0; j < 4; j++) {
+                                particulas.push(new Particula({ x: p.posicion.x, y: p.posicion.y, radio: Math.random() * 2 + 1, color: '#e74c3c' }));
+                            }
+                            objetivo.recibirDaño(p.daño, p.propietario);
+                            eliminado = true;
+                            break;
+                        }
+                    }
+
+                    if (eliminado) {
+                        proyectiles.splice(i, 1);
+                    }
+                }
+
+                comprobarGameOver();
+                camara.actualizar(jugador, jugador2, lienzo, modoJuego);
+            }
 
             ctx.save();
+            ctx.scale(camara.zoom, camara.zoom);
             ctx.translate(-camara.x, -camara.y);
 
             plataformas.forEach(p => p.dibujar(ctx));
 
-            jugador.actualizar(dt, ctx, plataformas);
-            if (modoJuego === '2j') {
-                jugador2.actualizar(dt, ctx, plataformas);
-                jugador.dibujarNombre(ctx, 'P1', '#3498db');
-                jugador2.dibujarNombre(ctx, 'P2', '#e74c3c');
-            } else {
-                enemigo.actualizar(dt, ctx, plataformas);
-                enemigo.dibujarNombre(ctx, 'BOT', '#e74c3c');
+            if (jugador && !jugador.muerto) {
+                jugador.dibujar(ctx);
                 jugador.dibujarNombre(ctx, 'P1', '#3498db');
             }
 
-            for (let i = proyectiles.length - 1; i >= 0; i--) {
-                const p = proyectiles[i];
-                p.actualizar(dt, ctx);
-
-                if (p.posicion.x < 0 || p.posicion.x > MAPA_ANCHO || p.posicion.y < 0 || p.posicion.y > MAPA_ALTO) {
-                    proyectiles.splice(i, 1);
-                    continue;
+            if (modoJuego === '2j') {
+                if (jugador2 && !jugador2.muerto) {
+                    jugador2.dibujar(ctx);
+                    jugador2.dibujarNombre(ctx, 'P2', '#e74c3c');
                 }
+            } else if (enemigo && !enemigo.muerto) {
+                enemigo.dibujar(ctx);
+                enemigo.dibujarNombre(ctx, 'BOT', '#e74c3c');
+            }
 
-                let colisionPlataforma = false;
-                for (const plat of plataformas) {
-                    if (p.posicion.x + p.radio > plat.posicion.x && p.posicion.x - p.radio < plat.posicion.x + plat.ancho &&
-                        p.posicion.y + p.radio > plat.posicion.y && p.posicion.y - p.radio < plat.posicion.y + plat.alto) {
-                        colisionPlataforma = true;
-                        break;
-                    }
-                }
-
-                if (colisionPlataforma) {
-                    for (let j = 0; j < 5; j++) {
-                        particulas.push(new Particula({ x: p.posicion.x, y: p.posicion.y, radio: Math.random() * 2, color: 'white' }));
-                    }
-                    proyectiles.splice(i, 1);
-                    continue;
-                }
-
-                if (p.propietario !== jugador && !jugador.muerto &&
-                    p.posicion.x > jugador.posicion.x && p.posicion.x < jugador.posicion.x + jugador.ancho &&
-                    p.posicion.y > jugador.posicion.y && p.posicion.y < jugador.posicion.y + jugador.alto) {
-                    jugador.recibirDaño(p.daño, p.propietario);
-                    proyectiles.splice(i, 1);
-                    continue;
-                }
-
-                if (modoJuego === '2j') {
-                    if (p.propietario !== jugador2 && !jugador2.muerto &&
-                        p.posicion.x > jugador2.posicion.x && p.posicion.x < jugador2.posicion.x + jugador2.ancho &&
-                        p.posicion.y > jugador2.posicion.y && p.posicion.y < jugador2.posicion.y + jugador2.alto) {
-                        jugador2.recibirDaño(p.daño, p.propietario);
-                        proyectiles.splice(i, 1);
-                        continue;
-                    }
-                } else {
-                    if (p.propietario !== enemigo && !enemigo.muerto &&
-                        p.posicion.x > enemigo.posicion.x && p.posicion.x < enemigo.posicion.x + enemigo.ancho &&
-                        p.posicion.y > enemigo.posicion.y && p.posicion.y < enemigo.posicion.y + enemigo.alto) {
-                        enemigo.recibirDaño(p.daño, p.propietario);
-                        proyectiles.splice(i, 1);
-                        continue;
-                    }
-                }
+            for (const p of proyectiles) {
+                p.dibujar(ctx);
             }
 
             for (let i = particulas.length - 1; i >= 0; i--) {
@@ -250,7 +296,7 @@ import { dibujarHUD } from './hud.js';
     botonJugar.addEventListener('click', () => {
         estadoJuego.pantalla = 'jugando';
         pantallaInicio.style.display = 'none';
-        reiniciarJuego(false);
+        reiniciarJuego();
     });
 
     botonReiniciar.addEventListener('click', () => {
