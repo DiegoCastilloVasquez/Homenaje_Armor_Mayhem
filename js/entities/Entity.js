@@ -1,45 +1,512 @@
 // ============================================================
-// CLASE ENTIDAD (base para jugadores y enemigos)
+// CLASE ENTIDAD (base para jugadores y enemigos — optimizada)
 // ============================================================
-import { GRAVEDAD, VEL_CAIDA_MAX, FRICCION_SUELO, FRICCION_AIRE, VEL_PROYECTIL, MAPA_ANCHO, MAPA_ALTO } from '../constants.js?v=4.0';
-import { Proyectil } from '../objects/Projectile.js?v=4.0';
-import { Particula } from '../objects/Particle.js?v=4.0';
+import {
+    GRAVEDAD,
+    VEL_SALTO,
+    VEL_CAIDA_MAX,
+    FRICCION_SUELO,
+    FRICCION_AIRE,
+    LN_FRICCION_SUELO,
+    LN_FRICCION_AIRE,
+    LN_SUAVIZADO_ANIM,
+    VEL_PROYECTIL,
+    RADIO_PROYECTIL,
+    MAPA_ANCHO,
+    MAPA_ALTO
+} from '../constants.js?v=8.0';
+import { Proyectil } from '../objects/Projectile.js?v=8.0';
+import { Particula } from '../objects/Particle.js?v=8.0';
+import { audio } from '../audio.js?v=8.0';
+
+// ============================================================
+// CACHÉ DE SPRITES MODULARES DE ENTIDAD Y ETIQUETAS DE NOMBRE
+// Pre-renderiza casco (con visor neón), torso (con degradado y reactor),
+// jetpack y fusil UNA sola vez por color, eliminando shadowBlur,
+// createLinearGradient y ~80 llamadas Canvas por entidad y frame.
+// ============================================================
+const cacheSpritesEntidad = new Map();
+const cacheEtiquetasNombre = new Map();
+const DOS_PI = Math.PI * 2;
+const MEDIO_PI = Math.PI * 0.5;
+const TRES_MEDIOS_PI = Math.PI * 1.5;
+
+function parsearRGB(hex) {
+    if (!hex || typeof hex !== 'string' || hex.length < 7) return [52, 152, 219];
+    const r = parseInt(hex.substring(1, 3), 16);
+    const g = parseInt(hex.substring(3, 5), 16);
+    const b = parseInt(hex.substring(5, 7), 16);
+    return [
+        Number.isNaN(r) ? 52 : r,
+        Number.isNaN(g) ? 152 : g,
+        Number.isNaN(b) ? 219 : b
+    ];
+}
+
+function crearPaleta(colorBase, recibiendoDaño) {
+    const [r, g, b] = parsearRGB(colorBase);
+    return {
+        colorArmorBase: recibiendoDaño ? '#ffffff' : colorBase,
+        colorOscuro: recibiendoDaño ? '#d5e0ea' : `rgb(${Math.max(12, r - 55)}, ${Math.max(12, g - 55)}, ${Math.max(12, b - 55)})`,
+        colorBrillo: recibiendoDaño ? '#ffffff' : `rgb(${Math.min(255, r + 45)}, ${Math.min(255, g + 45)}, ${Math.min(255, b + 45)})`,
+        colorChasis: recibiendoDaño ? '#4a5568' : '#191d24',
+        colorPlacas: recibiendoDaño ? '#9aa5b5' : '#2c3442',
+        colorVisor: recibiendoDaño ? '#ffffff' : '#00f6ff'
+    };
+}
+
+function trazarRectRedondeado(ctx, x, y, w, h, r) {
+    if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(x, y, w, h, r);
+        return;
+    }
+    const rad = Math.min(r, w * 0.5, h * 0.5);
+    ctx.moveTo(x + rad, y);
+    ctx.lineTo(x + w - rad, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+    ctx.lineTo(x + w, y + h - rad);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+    ctx.lineTo(x + rad, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+    ctx.lineTo(x, y + rad);
+    ctx.quadraticCurveTo(x, y, x + rad, y);
+}
+
+function crearSpriteJetpack(pal) {
+    const pad = 3;
+    const w = 9;
+    const h = 22;
+    const canvas = document.createElement('canvas');
+    canvas.width = w + pad * 2;
+    canvas.height = h + 4 + pad * 2;
+    const ctx = canvas.getContext('2d');
+    ctx.translate(pad, pad);
+
+    ctx.fillStyle = '#222831';
+    ctx.strokeStyle = '#12161c';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    trazarRectRedondeado(ctx, 0, 0, w, h, 3);
+    ctx.fill();
+    ctx.stroke();
+
+    // Banda luminosa
+    ctx.fillStyle = pal.colorVisor;
+    ctx.fillRect(2, 4, w - 4, 2.5);
+
+    // Boquilla inferior
+    ctx.fillStyle = '#111';
+    ctx.fillRect(1.5, h, w - 3, 4);
+
+    return { canvas, ox: pad, oy: pad };
+}
+
+function crearSpriteTorso(pal, alto, orientacion) {
+    const pad = 12;
+    const torsoAncho = 26;
+    const torsoAlto = alto * 0.36;
+    const centroX = torsoAncho * 0.5;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil(torsoAncho + pad * 2);
+    canvas.height = Math.ceil(torsoAlto + pad * 2);
+    const ctx = canvas.getContext('2d');
+    ctx.translate(pad, pad);
+
+    // Traje subyacente oscuro
+    ctx.fillStyle = pal.colorChasis;
+    ctx.fillRect(2, 0, torsoAncho - 4, torsoAlto);
+
+    // Placa pectoral con degradado metálico (calculado una sola vez)
+    const gradPechera = ctx.createLinearGradient(0, 0, torsoAncho, torsoAlto);
+    gradPechera.addColorStop(0, pal.colorBrillo);
+    gradPechera.addColorStop(0.5, pal.colorArmorBase);
+    gradPechera.addColorStop(1, pal.colorOscuro);
+
+    ctx.fillStyle = gradPechera;
+    ctx.strokeStyle = '#15191e';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, 4);
+    ctx.lineTo(4, 0);
+    ctx.lineTo(torsoAncho - 4, 0);
+    ctx.lineTo(torsoAncho, 4);
+    ctx.lineTo(torsoAncho - 2, torsoAlto - 5);
+    ctx.lineTo(2, torsoAlto - 5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Costura vertical sutil
+    ctx.strokeStyle = 'rgba(21, 25, 30, 0.4)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(centroX, 16);
+    ctx.lineTo(centroX, torsoAlto - 5);
+    ctx.stroke();
+
+    // Cinturón táctico
+    ctx.fillStyle = '#16191f';
+    ctx.fillRect(2, torsoAlto - 5, torsoAncho - 4, 5);
+    ctx.strokeStyle = '#0f1115';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(2, torsoAlto - 5, torsoAncho - 4, 5);
+
+    // Hebilla metálica
+    ctx.fillStyle = '#7f8c8d';
+    ctx.fillRect(centroX - 3.5, torsoAlto - 5.5, 7, 6);
+    ctx.fillStyle = '#bdc3c7';
+    ctx.fillRect(centroX - 1.5, torsoAlto - 4.5, 3, 4);
+
+    // Reactor pectoral con glow horneado una sola vez
+    const coreX = centroX + (orientacion === 1 ? 2 : -2);
+    const coreY = 9;
+    ctx.save();
+    ctx.shadowColor = pal.colorVisor;
+    ctx.shadowBlur = 7;
+    ctx.fillStyle = pal.colorVisor;
+    ctx.beginPath();
+    ctx.arc(coreX, coreY, 3.2, 0, DOS_PI);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(coreX, coreY, 1.3, 0, DOS_PI);
+    ctx.fill();
+    ctx.restore();
+
+    return { canvas, ox: pad + centroX, oy: pad };
+}
+
+function crearSpriteCabeza(pal, orientacion) {
+    const radioCasco = 13;
+    const pad = 16; // Espacio suficiente para el glow del visor sin recortes
+    const tam = (radioCasco + pad) * 2;
+    const cx = tam * 0.5;
+    const cy = tam * 0.5;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = tam;
+    canvas.height = tam;
+    const ctx = canvas.getContext('2d');
+
+    // Casco principal con degradado
+    const gradCasco = ctx.createLinearGradient(cx - radioCasco, cy - radioCasco, cx + radioCasco, cy + radioCasco);
+    gradCasco.addColorStop(0, pal.colorBrillo);
+    gradCasco.addColorStop(0.5, pal.colorArmorBase);
+    gradCasco.addColorStop(1, pal.colorOscuro);
+
+    ctx.fillStyle = gradCasco;
+    ctx.strokeStyle = '#12161b';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radioCasco - 1, 0, DOS_PI);
+    ctx.fill();
+    ctx.stroke();
+
+    // Cresta superior reforzada
+    ctx.fillStyle = pal.colorPlacas;
+    ctx.fillRect(cx - 3, cy - radioCasco + 1, 6, 5);
+
+    // Auricular / filtro lateral
+    ctx.fillStyle = '#1c2128';
+    const orejeraX = orientacion === 1 ? cx - radioCasco + 2 : cx + radioCasco - 6;
+    ctx.fillRect(orejeraX, cy - 2, 4, 8);
+
+    // Visor táctico neón (glow horneado UNA sola vez)
+    const visorAncho = 13;
+    const visorAlto = 5;
+    const visorX = orientacion === 1 ? cx - 1 : cx - visorAncho + 1;
+    const visorY = cy - 2;
+
+    ctx.save();
+    ctx.shadowColor = pal.colorVisor;
+    ctx.shadowBlur = 11;
+
+    ctx.fillStyle = '#0a0d11';
+    ctx.strokeStyle = '#1a222d';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    trazarRectRedondeado(ctx, visorX - 1, visorY - 1, visorAncho + 2, visorAlto + 2, 2);
+    ctx.fill();
+    ctx.stroke();
+
+    const gradVisor = ctx.createLinearGradient(visorX, visorY, visorX, visorY + visorAlto);
+    gradVisor.addColorStop(0, '#ffffff');
+    gradVisor.addColorStop(0.3, pal.colorVisor);
+    gradVisor.addColorStop(1, '#0099cc');
+
+    ctx.fillStyle = gradVisor;
+    ctx.beginPath();
+    trazarRectRedondeado(ctx, visorX, visorY, visorAncho, visorAlto, 1.5);
+    ctx.fill();
+
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.fillRect(visorX + (orientacion === 1 ? 3 : 2), visorY + 1, visorAncho * 0.5, 1.5);
+    ctx.restore();
+
+    return { canvas, ox: cx, oy: cy };
+}
+
+function crearSpriteRifle(pal, retroceso) {
+    // Coordenadas locales centradas en el hombro (0, 0)
+    // X cubre [-8, 52], Y cubre [-12, 16]
+    const ox = 10;
+    const oy = 12;
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 28;
+    const ctx = canvas.getContext('2d');
+    ctx.translate(ox, oy);
+
+    // Hombro / Manga
+    ctx.fillStyle = pal.colorChasis;
+    ctx.beginPath();
+    ctx.arc(0, 0, 5, 0, DOS_PI);
+    ctx.fill();
+
+    // Hombrera balística reforzada
+    ctx.fillStyle = pal.colorArmorBase;
+    ctx.strokeStyle = pal.colorOscuro;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    trazarRectRedondeado(ctx, -4, -7, 12, 14, 3);
+    ctx.fill();
+    ctx.stroke();
+
+    const aX = 8 + retroceso;
+    const aY = -4;
+
+    // Cuerpo receptor del fusil
+    ctx.fillStyle = '#21262d';
+    ctx.strokeStyle = '#0e1116';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    trazarRectRedondeado(ctx, aX, aY, 28, 9, 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Detalle de color de equipo
+    ctx.fillStyle = pal.colorArmorBase;
+    ctx.fillRect(aX + 4, aY + 2, 12, 2.5);
+
+    // Mira holográfica superior
+    ctx.fillStyle = '#15171c';
+    ctx.fillRect(aX + 8, aY - 4, 14, 4);
+    ctx.fillStyle = pal.colorVisor;
+    ctx.fillRect(aX + 11, aY - 3, 8, 1.5);
+
+    // Cañón alargado y bocacha
+    ctx.fillStyle = '#2c3440';
+    ctx.fillRect(aX + 28, aY + 1, 10, 5);
+    ctx.fillStyle = '#15171c';
+    ctx.fillRect(aX + 38, aY, 3, 7);
+
+    // Cargador curvo / batería
+    ctx.fillStyle = '#1f242d';
+    ctx.fillRect(aX + 12, aY + 8, 6, 8);
+    ctx.fillStyle = pal.colorVisor;
+    ctx.fillRect(aX + 14, aY + 10, 2, 4);
+
+    // Empuñadura y mano
+    ctx.fillStyle = pal.colorPlacas;
+    ctx.fillRect(aX + 3, aY + 5, 6, 6);
+    ctx.fillStyle = pal.colorArmorBase;
+    ctx.beginPath();
+    ctx.arc(aX + 5, aY + 4, 4, 0, DOS_PI);
+    ctx.fill();
+
+    return { canvas, ox, oy };
+}
+
+function obtenerSpritesEntidad(colorBase, alto, recibiendoDaño) {
+    const clave = `${colorBase}|${alto}|${recibiendoDaño ? 1 : 0}`;
+    let pack = cacheSpritesEntidad.get(clave);
+    if (pack) return pack;
+
+    const pal = crearPaleta(colorBase, recibiendoDaño);
+    pack = {
+        pal,
+        jetpack: crearSpriteJetpack(pal),
+        torsoDer: crearSpriteTorso(pal, alto, 1),
+        torsoIzq: crearSpriteTorso(pal, alto, -1),
+        cabezaDer: crearSpriteCabeza(pal, 1),
+        cabezaIzq: crearSpriteCabeza(pal, -1),
+        rifleNormal: crearSpriteRifle(pal, 0),
+        rifleRetroceso: crearSpriteRifle(pal, -5)
+    };
+    cacheSpritesEntidad.set(clave, pack);
+    return pack;
+}
+
+function obtenerSpriteNombre(nombre, color) {
+    const colorFinal = color || 'white';
+    const clave = `${nombre}|${colorFinal}`;
+    let sprite = cacheEtiquetasNombre.get(clave);
+    if (sprite) return sprite;
+
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    ctx.font = 'bold 13px Consolas';
+    const anchoTexto = Math.ceil(ctx.measureText(nombre).width);
+    const padX = 6;
+    const alto = 20;
+
+    canvas.width = anchoTexto + padX * 2;
+    canvas.height = alto;
+
+    ctx.font = 'bold 13px Consolas';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
+    const cx = canvas.width * 0.5;
+    const baseY = 15;
+    ctx.strokeText(nombre, cx, baseY);
+    ctx.fillStyle = colorFinal;
+    ctx.fillText(nombre, cx, baseY);
+
+    sprite = { canvas, halfW: cx, baseY };
+    cacheEtiquetasNombre.set(clave, sprite);
+    return sprite;
+}
 
 export class Entidad {
-    constructor({ x, y, ancho, alto, color, velocidadMax = 5, salud = 100, listaProyectiles = null, listaParticulas = null }) {
+    constructor({ x, y, ancho, alto, color, velocidadMax = 5, salud = 100, listaProyectiles = null, listaParticulas = null, id = '', nombre = '', equipo = null, esHumano = false }) {
+        this.id = id;
+        this.nombre = nombre;
+        this.equipo = equipo;
+        this.esHumano = esHumano;
+        this.bajas = 0;
+        this.muertes = 0;
         this.posicion = { x, y };
         this.velocidad = { x: 0, y: 0 };
         this.ancho = ancho;
         this.alto = alto;
         this.colorBase = color;
+        this.colorProyectil = null;
         this.velocidadMax = velocidadMax;
         this.salud = salud;
         this.saludMaxima = salud;
         this.enElSuelo = false;
         this.bloqueadoHorizontal = false;
+        this._acelerando = false;
         this.muerto = false;
         this.tiempoReaparicion = 0;
         this.orientacion = 1;
         this._listaParticulas = listaParticulas;
         this.tiempo = 0;
+        this.faseCarrera = 0;
+        this.intensidadCarrera = 0;
+        this.intensidadAire = 0;
         this.tiempoFlashDaño = 0;
+        this.tiempoInvulnerabilidad = 0;
+        this.esperaDisparo = 0;
         this.arma = {
             cadencia: 10,
             ultimoDisparo: 100,
             listaProyectiles: listaProyectiles,
             longitudCanon: 48
         };
+        this.tonoArma = 1;
         this.callbackMuerte = null;
         this.puntosDeReaparicion = null;
         this.objetivos = [];
+        this.todasLasEntidades = null;
         this.apuntado = { x: x + ancho / 2 + 1, y: y + alto / 2 };
+
+        // Buffer reutilizable para evitar asignaciones en obtenerHombro()
+        this._hombro = { x: 0, y: 0 };
+        this._escalaParticulas = 1;
+
+        // Pre-generar sprites en caché (normal y hit-flash) para evitar tirones en el primer golpe
+        this._spritesNormal = obtenerSpritesEntidad(this.colorBase, this.alto, false);
+        this._spritesFlash = obtenerSpritesEntidad(this.colorBase, this.alto, true);
+    }
+
+    esAliado(otra) {
+        return Boolean(otra && otra !== this && this.equipo && otra.equipo && this.equipo === otra.equipo);
+    }
+
+    esEnemigo(otra) {
+        return Boolean(otra && otra !== this && !this.esAliado(otra));
+    }
+
+    _obtenerBobbingY() {
+        const bobbingInactivo = Math.sin(this.tiempo * 2.5) * 0.7;
+        const bobbingCarrera = -1.4 * Math.cos(2 * this.faseCarrera);
+        const bobbingSuelo = bobbingInactivo * (1 - this.intensidadCarrera) + bobbingCarrera * this.intensidadCarrera;
+        return bobbingSuelo * (1 - this.intensidadAire);
     }
 
     obtenerHombro() {
-        return {
-            x: this.posicion.x + this.ancho / 2,
-            y: this.posicion.y + this.alto * 0.28 + 5
-        };
+        this._hombro.x = this.posicion.x + this.ancho * 0.5;
+        this._hombro.y = this.posicion.y + this.alto * 0.28 + this._obtenerBobbingY() + 5;
+        return this._hombro;
+    }
+
+    _dibujarPierna(ctx, hipX, caderaY, esDelantera, fase, orientacion, intensidadCarrera, intensidadAire, intensidadMov, largoMuslo, largoEspinilla, pal) {
+        const s = Math.sin(fase);
+        const c = Math.cos(fase);
+
+        const musloCarrera = s * 0.62;
+        const rodillaCarrera = Math.max(0.08, 0.42 + 0.48 * c - 0.18 * s);
+
+        let inclinacionAire = this.velocidad.x * orientacion * 0.045;
+        if (inclinacionAire < -0.22) inclinacionAire = -0.22;
+        else if (inclinacionAire > 0.22) inclinacionAire = 0.22;
+
+        const musloAire = (esDelantera ? 0.22 : -0.18) - inclinacionAire;
+        const rodillaAire = esDelantera ? 0.42 : 0.35;
+
+        const anguloMuslo = musloCarrera * intensidadCarrera + musloAire * intensidadAire;
+        const doblezRodilla = rodillaCarrera * intensidadCarrera + rodillaAire * intensidadAire;
+
+        const tonoColor = esDelantera ? pal.colorArmorBase : pal.colorOscuro;
+        const botaX = orientacion === 1
+            ? (esDelantera ? -2.5 : -4.5) * (1 - intensidadMov) + (-3.5) * intensidadMov
+            : (esDelantera ? -8.5 : -6.5) * (1 - intensidadMov) + (-7.5) * intensidadMov;
+
+        ctx.save();
+        ctx.translate(hipX, caderaY);
+        ctx.rotate(-orientacion * anguloMuslo);
+
+        // Malla interior + blindaje de muslo (fillRect es 4-6x más rápido que roundRect)
+        ctx.fillStyle = pal.colorChasis;
+        ctx.fillRect(-3.5, 0, 7, largoMuslo);
+
+        const musloH = largoMuslo * 0.88;
+        ctx.fillStyle = tonoColor;
+        ctx.fillRect(-4.5, 0, 9, musloH);
+        ctx.strokeStyle = pal.colorOscuro;
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(-4.5, 0, 9, musloH);
+
+        // Articulación de la rodilla
+        ctx.translate(0, largoMuslo);
+        ctx.rotate(orientacion * doblezRodilla);
+
+        // Malla interior + espinillera balística
+        const mallaH = largoEspinilla > 4 ? largoEspinilla - 2 : 2;
+        ctx.fillStyle = pal.colorChasis;
+        ctx.fillRect(-3.5, 0, 7, mallaH);
+
+        const espH = largoEspinilla > 9.5 ? largoEspinilla - 5.5 : 4;
+        ctx.fillStyle = tonoColor;
+        ctx.fillRect(-4.5, 1.5, 9, espH);
+        ctx.strokeStyle = pal.colorOscuro;
+        ctx.strokeRect(-4.5, 1.5, 9, espH);
+
+        // Bota táctica blindada
+        ctx.fillStyle = '#17191d';
+        ctx.fillRect(botaX, largoEspinilla - 5, 11, 5);
+
+        // Rodillera reforzada
+        ctx.fillStyle = pal.colorPlacas;
+        ctx.fillRect(-3.2, -3.2, 6.4, 6.4);
+
+        ctx.restore();
     }
 
     dibujar(ctx) {
@@ -50,154 +517,94 @@ export class Entidad {
 
         const tiempo = this.tiempo;
         const enElSuelo = this.enElSuelo;
-        const estaCorriendo = Math.abs(this.velocidad.x) > 0.4 && enElSuelo;
         const disparando = this.arma.ultimoDisparo < 3;
         const recibiendoDaño = this.tiempoFlashDaño > 0;
 
-        const centroX = ancho / 2;
-        const bobbingY = estaCorriendo || !enElSuelo ? 0 : Math.sin(tiempo * 2.5) * 0.7;
+        const centroX = ancho * 0.5;
+        const bobbingY = this._obtenerBobbingY();
         const torsoY = alto * 0.28 + bobbingY;
 
-        // Punto de anclaje del hombro para apuntado 360°
         const hombroGlobalX = px + centroX;
         const hombroGlobalY = py + torsoY + 5;
         const angulo = Math.atan2(this.apuntado.y - hombroGlobalY, this.apuntado.x - hombroGlobalX);
 
-        // Orientación según el ángulo de apuntado
-        const anguloNorm = ((angulo % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-        const miraDerecha = anguloNorm <= Math.PI / 2 || anguloNorm >= Math.PI * 1.5;
+        const anguloNorm = ((angulo % DOS_PI) + DOS_PI) % DOS_PI;
+        const miraDerecha = anguloNorm <= MEDIO_PI || anguloNorm >= TRES_MEDIOS_PI;
         const orientacion = miraDerecha ? 1 : -1;
         this.orientacion = orientacion;
 
-        ctx.save();
-        ctx.translate(px, py);
-
-        // Paleta secundaria y terciaria basada en el color de equipo
-        const parseCanal = (hex, fallback) => {
-            const val = parseInt(hex, 16);
-            return Number.isNaN(val) ? fallback : val;
-        };
-        const r = parseCanal(this.colorBase.substring(1, 3), 52);
-        const g = parseCanal(this.colorBase.substring(3, 5), 152);
-        const b = parseCanal(this.colorBase.substring(5, 7), 219);
-
-        // Efecto Hit-Flash de alto rendimiento (sin ctx.filter para evitar caídas de FPS y tirones)
-        const colorArmorBase = recibiendoDaño ? '#ffffff' : this.colorBase;
-        const colorOscuro = recibiendoDaño ? '#d5e0ea' : `rgb(${Math.max(12, r - 55)}, ${Math.max(12, g - 55)}, ${Math.max(12, b - 55)})`;
-        const colorBrillo = recibiendoDaño ? '#ffffff' : `rgb(${Math.min(255, r + 45)}, ${Math.min(255, g + 45)}, ${Math.min(255, b + 45)})`;
-        const colorChasis = recibiendoDaño ? '#4a5568' : '#191d24'; // Grafito militar oscuro
-        const colorPlacas = recibiendoDaño ? '#9aa5b5' : '#2c3442'; // Placas balísticas secundarias
-        const colorVisor = recibiendoDaño ? '#ffffff' : '#00f6ff';  // Visor Neón Cian clásico
-
+        const sprites = recibiendoDaño ? this._spritesFlash : this._spritesNormal;
+        const pal = sprites.pal;
         const caderaY = alto * 0.60 + bobbingY;
 
+        ctx.save();
+        if (this.tiempoInvulnerabilidad > 0 && ((this.tiempoInvulnerabilidad / 6) | 0) % 2 === 0) {
+            ctx.globalAlpha = 0.45;
+        }
+        ctx.translate(px, py);
+
         // -------------------------------------------------------------
-        // 1. JETPACK (Espalda)
+        // 1. JETPACK (Sprite pre-renderizado + llama ligera sin shadowBlur)
         // -------------------------------------------------------------
         const jetpackX = orientacion === 1 ? centroX - 17 : centroX + 8;
         const jetpackY = alto * 0.23 + bobbingY;
-        const jetpackAncho = 9;
-        const jetpackAlto = 22;
+        const jp = sprites.jetpack;
+        ctx.drawImage(jp.canvas, jetpackX - jp.ox, jetpackY - jp.oy);
 
-        ctx.fillStyle = '#222831';
-        ctx.strokeStyle = '#12161c';
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.roundRect(jetpackX, jetpackY, jetpackAncho, jetpackAlto, 3);
-        ctx.fill();
-        ctx.stroke();
-
-        // Banda luminosa del jetpack
-        ctx.fillStyle = colorVisor;
-        ctx.fillRect(jetpackX + 2, jetpackY + 4, jetpackAncho - 4, 2.5);
-
-        // Boquilla inferior
-        ctx.fillStyle = '#111';
-        ctx.fillRect(jetpackX + 1.5, jetpackY + jetpackAlto, jetpackAncho - 3, 4);
-
-        // Llama de plasma procedural al saltar / estar en el aire
+        const boquillaY = jetpackY + 26;
         if (!enElSuelo) {
-            ctx.save();
-            ctx.shadowColor = '#ff6600';
-            ctx.shadowBlur = 12;
-            const llamaLargo = 12 + Math.sin(tiempo * 35) * 5 + Math.random() * 5;
+            const llamaLargo = 12 + Math.sin(tiempo * 35) * 5 + (Math.sin(tiempo * 87) * 0.5 + 0.5) * 5;
+            const jpMidX = jetpackX + 4.5;
+
+            // Halo exterior cálido (reemplaza shadowBlur=12 con ~50x menos costo)
+            ctx.fillStyle = 'rgba(255, 102, 0, 0.30)';
+            ctx.beginPath();
+            ctx.moveTo(jetpackX - 0.5, boquillaY);
+            ctx.lineTo(jpMidX, boquillaY + llamaLargo + 5);
+            ctx.lineTo(jetpackX + 9.5, boquillaY);
+            ctx.closePath();
+            ctx.fill();
+
+            // Llama principal
             ctx.fillStyle = '#ffaa00';
             ctx.beginPath();
-            ctx.moveTo(jetpackX + 1.5, jetpackY + jetpackAlto + 4);
-            ctx.lineTo(jetpackX + jetpackAncho / 2, jetpackY + jetpackAlto + 4 + llamaLargo);
-            ctx.lineTo(jetpackX + jetpackAncho - 1.5, jetpackY + jetpackAlto + 4);
+            ctx.moveTo(jetpackX + 1.5, boquillaY);
+            ctx.lineTo(jpMidX, boquillaY + llamaLargo);
+            ctx.lineTo(jetpackX + 7.5, boquillaY);
             ctx.closePath();
             ctx.fill();
 
             // Núcleo blanco caliente
             ctx.fillStyle = '#ffffff';
             ctx.beginPath();
-            ctx.moveTo(jetpackX + 2.5, jetpackY + jetpackAlto + 4);
-            ctx.lineTo(jetpackX + jetpackAncho / 2, jetpackY + jetpackAlto + 4 + llamaLargo * 0.5);
-            ctx.lineTo(jetpackX + jetpackAncho - 2.5, jetpackY + jetpackAlto + 4);
+            ctx.moveTo(jetpackX + 2.5, boquillaY);
+            ctx.lineTo(jpMidX, boquillaY + llamaLargo * 0.5);
+            ctx.lineTo(jetpackX + 6.5, boquillaY);
             ctx.closePath();
             ctx.fill();
-            ctx.restore();
         } else {
-            // Piloto de reposo
             ctx.fillStyle = 'rgba(0, 229, 255, 0.4)';
-            ctx.fillRect(jetpackX + 3.5, jetpackY + jetpackAlto + 4, 2, 2);
+            ctx.fillRect(jetpackX + 3.5, boquillaY, 2, 2);
         }
 
         // -------------------------------------------------------------
-        // 2. PIERNAS ESTÁTICAS Y FIRMES
+        // 2. PIERNAS ARTICULADAS (cero asignaciones)
         // -------------------------------------------------------------
-        const piernaAncho = 9;
-        const piernaAlto = alto * 0.35;
-        const piernaY = caderaY;
+        const intensidadCarrera = this.intensidadCarrera;
+        const intensidadAire = this.intensidadAire;
+        const intensidadMov = intensidadCarrera + intensidadAire > 1 ? 1 : intensidadCarrera + intensidadAire;
+        const largoPiernaBase = (alto - caderaY) * (1 - intensidadMov) + (alto * 0.388) * intensidadMov;
+        const largoMuslo = largoPiernaBase * 0.48;
+        const largoEspinilla = largoPiernaBase * 0.52;
 
-        const dibujarPierna = (pX, esDelantera) => {
-            const tonoColor = esDelantera ? colorArmorBase : colorOscuro;
+        const separacionCadera = 6.5 * (1 - intensidadMov) + 2.0 * intensidadCarrera + 4.5 * intensidadAire;
+        const hipTraseraX = centroX - orientacion * separacionCadera;
+        const hipDelanteraX = centroX + orientacion * separacionCadera;
 
-            // Malla interior elástica oscura
-            ctx.fillStyle = colorChasis;
-            ctx.fillRect(pX + 1, piernaY, piernaAncho - 2, piernaAlto);
-
-            // Blindaje de muslo
-            ctx.fillStyle = tonoColor;
-            ctx.strokeStyle = colorOscuro;
-            ctx.lineWidth = 1.2;
-            ctx.beginPath();
-            ctx.roundRect(pX, piernaY, piernaAncho, piernaAlto * 0.45, 2);
-            ctx.fill();
-            ctx.stroke();
-
-            // Rodillera reforzada
-            ctx.fillStyle = colorPlacas;
-            ctx.beginPath();
-            ctx.arc(pX + piernaAncho / 2, piernaY + piernaAlto * 0.50, 3.5, 0, Math.PI * 2);
-            ctx.fill();
-
-            // Espinillera balística
-            ctx.fillStyle = tonoColor;
-            ctx.beginPath();
-            ctx.roundRect(pX, piernaY + piernaAlto * 0.56, piernaAncho, piernaAlto * 0.36, 2);
-            ctx.fill();
-            ctx.stroke();
-
-            // Bota táctica blindada
-            ctx.fillStyle = '#17191d';
-            const botaX = orientacion === 1
-                ? pX + (esDelantera ? 2 : 0)
-                : pX - (esDelantera ? 4 : 2);
-            ctx.beginPath();
-            ctx.roundRect(botaX, piernaY + piernaAlto - 4, piernaAncho + 2, 5, 1);
-            ctx.fill();
-        };
-
-        const piernaTraseraX = orientacion === 1 ? centroX - 11 : centroX + 2;
-        const piernaDelanteraX = orientacion === 1 ? centroX + 2 : centroX - 11;
-
-        // Dibujar pierna trasera
-        dibujarPierna(piernaTraseraX, false);
+        this._dibujarPierna(ctx, hipTraseraX, caderaY, false, this.faseCarrera + Math.PI, orientacion, intensidadCarrera, intensidadAire, intensidadMov, largoMuslo, largoEspinilla, pal);
 
         // -------------------------------------------------------------
-        // 3. BRAZO TRASERO DE APOYO (Sujeción del fusil a dos manos)
+        // 3. BRAZO TRASERO DE APOYO
         // -------------------------------------------------------------
         ctx.save();
         ctx.translate(centroX, torsoY + 5);
@@ -205,238 +612,53 @@ export class Entidad {
         if (!miraDerecha) {
             ctx.scale(1, -1);
         }
-
-        // Brazo secundario sujetando el guardamanos
-        ctx.fillStyle = colorChasis;
+        ctx.fillStyle = pal.colorChasis;
         ctx.fillRect(-1, 2, 14, 4);
-        ctx.fillStyle = colorPlacas;
-        ctx.beginPath();
-        ctx.arc(13, 4, 3, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.fillStyle = pal.colorPlacas;
+        ctx.fillRect(10.5, 1.5, 5, 5);
         ctx.restore();
 
-        // -------------------------------------------------------------
-        // 4. TORSO Y CORAZA PECTORAL
-        // -------------------------------------------------------------
-        const torsoX = centroX - 13;
-        const torsoAncho = 26;
-        const torsoAlto = alto * 0.36;
-
-        // Traje subyacente oscuro
-        ctx.fillStyle = colorChasis;
-        ctx.fillRect(torsoX + 2, torsoY, torsoAncho - 4, torsoAlto);
-
-        // Placa pectoral principal con degradado metálico continuo
-        const gradPechera = ctx.createLinearGradient(torsoX, torsoY, torsoX + torsoAncho, torsoY + torsoAlto);
-        gradPechera.addColorStop(0, colorBrillo);
-        gradPechera.addColorStop(0.5, colorArmorBase);
-        gradPechera.addColorStop(1, colorOscuro);
-
-        ctx.fillStyle = gradPechera;
-        ctx.strokeStyle = '#15191e';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(torsoX, torsoY + 4);
-        ctx.lineTo(torsoX + 4, torsoY);
-        ctx.lineTo(torsoX + torsoAncho - 4, torsoY);
-        ctx.lineTo(torsoX + torsoAncho, torsoY + 4);
-        ctx.lineTo(torsoX + torsoAncho - 2, torsoY + torsoAlto - 5);
-        ctx.lineTo(torsoX + 2, torsoY + torsoAlto - 5);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-
-        // Costura o bisel vertical sutil en el blindaje (en vez de franjas horizontales que parecen cinturón)
-        ctx.strokeStyle = 'rgba(21, 25, 30, 0.4)';
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.moveTo(centroX, torsoY + 16);
-        ctx.lineTo(centroX, torsoY + torsoAlto - 5);
-        ctx.stroke();
-
-        // CINTURÓN TÁCTICO ÚNICO (Con hebilla metálica definida)
-        ctx.fillStyle = '#16191f';
-        ctx.fillRect(torsoX + 2, torsoY + torsoAlto - 5, torsoAncho - 4, 5);
-        ctx.strokeStyle = '#0f1115';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(torsoX + 2, torsoY + torsoAlto - 5, torsoAncho - 4, 5);
-
-        // Hebilla metálica central
-        ctx.fillStyle = '#7f8c8d';
-        ctx.fillRect(centroX - 3.5, torsoY + torsoAlto - 5.5, 7, 6);
-        ctx.fillStyle = '#bdc3c7';
-        ctx.fillRect(centroX - 1.5, torsoY + torsoAlto - 4.5, 3, 4);
-
-        // Reactor Pectoral / Núcleo de Energía (Glow pulsante)
-        const pulsoCore = Math.sin(tiempo * 5) * 0.2 + 0.8;
-        ctx.save();
-        ctx.shadowColor = colorVisor;
-        ctx.shadowBlur = 8 * pulsoCore;
-        ctx.fillStyle = colorVisor;
-        ctx.beginPath();
-        ctx.arc(centroX + (orientacion === 1 ? 2 : -2), torsoY + 9, 3.2, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.arc(centroX + (orientacion === 1 ? 2 : -2), torsoY + 9, 1.3, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-
-        // Dibujar pierna delantera (en primer plano)
-        dibujarPierna(piernaDelanteraX, true);
+        // Pierna delantera
+        this._dibujarPierna(ctx, hipDelanteraX, caderaY, true, this.faseCarrera, orientacion, intensidadCarrera, intensidadAire, intensidadMov, largoMuslo, largoEspinilla, pal);
 
         // -------------------------------------------------------------
-        // 5. CABEZA Y CASCO MILITAR
+        // 4. TORSO Y CORAZA PECTORAL (1 solo drawImage)
         // -------------------------------------------------------------
-        const cabezaX = centroX;
-        const cabezaY = alto * 0.16 + bobbingY;
-        const radioCasco = 13;
-
-        // Casco principal con corte angular
-        const gradCasco = ctx.createLinearGradient(cabezaX - radioCasco, cabezaY - radioCasco, cabezaX + radioCasco, cabezaY + radioCasco);
-        gradCasco.addColorStop(0, colorBrillo);
-        gradCasco.addColorStop(0.5, colorArmorBase);
-        gradCasco.addColorStop(1, colorOscuro);
-
-        ctx.fillStyle = gradCasco;
-        ctx.strokeStyle = '#12161b';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(cabezaX, cabezaY, radioCasco - 1, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-
-        // Cresta superior reforzada
-        ctx.fillStyle = colorPlacas;
-        ctx.fillRect(cabezaX - 3, cabezaY - radioCasco + 1, 6, 5);
-
-        // Auricular / Filtro lateral en la nuca
-        ctx.fillStyle = '#1c2128';
-        const orejeraX = orientacion === 1 ? cabezaX - radioCasco + 2 : cabezaX + radioCasco - 6;
-        ctx.fillRect(orejeraX, cabezaY - 2, 4, 8);
-
-        // VISOR TÁCTICO NEÓN (Corrección de simetría horizontal perfecta)
-        ctx.save();
-        ctx.shadowColor = colorVisor;
-        ctx.shadowBlur = 12;
-
-        const visorAncho = 13;
-        const visorAlto = 5;
-        const visorX = orientacion === 1 ? cabezaX - 1 : cabezaX - visorAncho + 1;
-        const visorY = cabezaY - 2;
-
-        // Marco oscuro del visor
-        ctx.fillStyle = '#0a0d11';
-        ctx.strokeStyle = '#1a222d';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.roundRect(visorX - 1, visorY - 1, visorAncho + 2, visorAlto + 2, 2);
-        ctx.fill();
-        ctx.stroke();
-
-        // Cristal emisor neón brillante
-        const gradVisor = ctx.createLinearGradient(visorX, visorY, visorX, visorY + visorAlto);
-        gradVisor.addColorStop(0, '#ffffff');
-        gradVisor.addColorStop(0.3, colorVisor);
-        gradVisor.addColorStop(1, '#0099cc');
-
-        ctx.fillStyle = gradVisor;
-        ctx.beginPath();
-        ctx.roundRect(visorX, visorY, visorAncho, visorAlto, 1.5);
-        ctx.fill();
-
-        // Reflejo blanco interior en el cristal del visor
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-        ctx.fillRect(visorX + (orientacion === 1 ? 3 : 2), visorY + 1, visorAncho * 0.5, 1.5);
-        ctx.restore();
+        const torsoSprite = miraDerecha ? sprites.torsoDer : sprites.torsoIzq;
+        ctx.drawImage(torsoSprite.canvas, centroX - torsoSprite.ox, torsoY - torsoSprite.oy);
 
         // -------------------------------------------------------------
-        // 6. BRAZO PRINCIPAL Y FUSIL TÁCTICO (CON FLIP VERTICAL AL APUNTAR A LA IZQUIERDA)
+        // 5. CABEZA Y CASCO MILITAR (1 solo drawImage con visor neón horneado)
+        // -------------------------------------------------------------
+        const cabezaSprite = miraDerecha ? sprites.cabezaDer : sprites.cabezaIzq;
+        ctx.drawImage(cabezaSprite.canvas, centroX - cabezaSprite.ox, alto * 0.16 + bobbingY - cabezaSprite.oy);
+
+        // -------------------------------------------------------------
+        // 6. BRAZO PRINCIPAL Y FUSIL TÁCTICO (1 solo drawImage)
         // -------------------------------------------------------------
         ctx.save();
         ctx.translate(centroX, torsoY + 5);
         ctx.rotate(angulo);
-
-        // Si apunta hacia la izquierda, voltear verticalmente para que el rifle
-        // NO quede boca abajo (la mira siempre arriba y el cargador abajo)
         if (!miraDerecha) {
             ctx.scale(1, -1);
         }
 
-        // Hombro / Manga del brazo
-        ctx.fillStyle = colorChasis;
-        ctx.beginPath();
-        ctx.arc(0, 0, 5, 0, Math.PI * 2);
-        ctx.fill();
+        const rifleSprite = disparando ? sprites.rifleRetroceso : sprites.rifleNormal;
+        ctx.drawImage(rifleSprite.canvas, -rifleSprite.ox, -rifleSprite.oy);
 
-        // Hombrera balística reforzada
-        ctx.fillStyle = colorArmorBase;
-        ctx.strokeStyle = colorOscuro;
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.roundRect(-4, -7, 12, 14, 3);
-        ctx.fill();
-        ctx.stroke();
-
-        // ARMA: Fusil de Asalto Sci-Fi
-        const armaRetroceso = disparando ? -5 : 0;
-        const aX = 8 + armaRetroceso;
-        const aY = -4;
-
-        // Cuerpo receptor del fusil
-        ctx.fillStyle = '#21262d';
-        ctx.strokeStyle = '#0e1116';
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.roundRect(aX, aY, 28, 9, 2);
-        ctx.fill();
-        ctx.stroke();
-
-        // Detalle de color de equipo en el fusil
-        ctx.fillStyle = colorArmorBase;
-        ctx.fillRect(aX + 4, aY + 2, 12, 2.5);
-
-        // Mira holográfica / Riel óptico superior
-        ctx.fillStyle = '#15171c';
-        ctx.fillRect(aX + 8, aY - 4, 14, 4);
-        ctx.fillStyle = colorVisor;
-        ctx.fillRect(aX + 11, aY - 3, 8, 1.5);
-
-        // Cañón alargado
-        ctx.fillStyle = '#2c3440';
-        ctx.fillRect(aX + 28, aY + 1, 10, 5);
-        // Bocacha apagallamas
-        ctx.fillStyle = '#15171c';
-        ctx.fillRect(aX + 38, aY, 3, 7);
-
-        // Cargador curvo / Batería de energía
-        ctx.fillStyle = '#1f242d';
-        ctx.fillRect(aX + 12, aY + 8, 6, 8);
-        ctx.fillStyle = colorVisor;
-        ctx.fillRect(aX + 14, aY + 10, 2, 4);
-
-        // Empuñadura y mano con guantelete blindado
-        ctx.fillStyle = colorPlacas;
-        ctx.fillRect(aX + 3, aY + 5, 6, 6);
-        ctx.fillStyle = colorArmorBase;
-        ctx.beginPath();
-        ctx.arc(aX + 5, aY + 4, 4, 0, Math.PI * 2);
-        ctx.fill();
-
-        // DESTELLO DE DISPARO (Muzzle Flash)
+        // DESTELLO DE DISPARO (sin shadowBlur, con halo translúcido ligero)
         if (disparando) {
-            ctx.save();
-            ctx.shadowColor = '#00f6ff';
-            ctx.shadowBlur = 15;
-            ctx.fillStyle = '#ffffff';
-            const puntaX = aX + 41;
-            const puntaY = aY + 3.5;
+            const puntaX = 44; // 8 - 5 + 41
+            const puntaY = -0.5; // -4 + 3.5
+
+            // Halo exterior cian
+            ctx.fillStyle = 'rgba(0, 246, 255, 0.28)';
             ctx.beginPath();
-            ctx.arc(puntaX + 4, puntaY, 5, 0, Math.PI * 2);
+            ctx.arc(puntaX + 4, puntaY, 11, 0, DOS_PI);
             ctx.fill();
 
-            // Picos de plasma de destello
-            ctx.fillStyle = colorVisor;
+            // Picos de plasma
+            ctx.fillStyle = pal.colorVisor;
             ctx.beginPath();
             ctx.moveTo(puntaX, puntaY - 8);
             ctx.lineTo(puntaX + 14, puntaY);
@@ -444,61 +666,155 @@ export class Entidad {
             ctx.lineTo(puntaX + 4, puntaY);
             ctx.closePath();
             ctx.fill();
-            ctx.restore();
+
+            // Núcleo blanco
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(puntaX + 4, puntaY, 4.5, 0, DOS_PI);
+            ctx.fill();
         }
 
-        ctx.restore(); // Restaurar rotación del brazo
-        ctx.restore(); // Restaurar contexto general
-    }
-
-    dibujarNombre(ctx, nombre, color) {
-        if (this.muerto) return;
-        ctx.save();
-        ctx.fillStyle = color || 'white';
-        ctx.font = 'bold 14px Consolas';
-        ctx.textAlign = 'center';
-        ctx.fillText(nombre, this.posicion.x + this.ancho / 2, this.posicion.y - 10);
+        ctx.restore();
         ctx.restore();
     }
 
-    actualizar(dt, plataformas) {
+    dibujarNombre(ctx, nombre, color, mostrarBarraSalud = false) {
+        if (this.muerto) return;
+        const centroX = this.posicion.x + this.ancho * 0.5;
+
+        if (mostrarBarraSalud) {
+            const barraAncho = 40;
+            const barraAlto = 5;
+            const bx = centroX - 20;
+            const by = this.posicion.y - 11;
+            const prop = this.salud > 0 ? (this.salud < this.saludMaxima ? this.salud / this.saludMaxima : 1) : 0;
+
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+            ctx.fillRect(bx - 1, by - 1, barraAncho + 2, barraAlto + 2);
+            ctx.fillStyle = prop > 0.5 ? '#2ecc71' : prop > 0.25 ? '#f39c12' : '#e74c3c';
+            ctx.fillRect(bx, by, barraAncho * prop, barraAlto);
+        }
+
+        const etiquetaY = mostrarBarraSalud ? this.posicion.y - 16 : this.posicion.y - 10;
+        const sprite = obtenerSpriteNombre(nombre, color);
+        ctx.drawImage(sprite.canvas, centroX - sprite.halfW, etiquetaY - sprite.baseY);
+    }
+
+    _actualizarEstadoBase(dt) {
         if (this.muerto) {
             this.tiempoReaparicion -= dt;
             if (this.tiempoReaparicion <= 0) {
                 this.reaparecer(this.puntosDeReaparicion);
             }
-            return;
+            return true;
         }
 
         if (this.tiempoFlashDaño > 0) {
             this.tiempoFlashDaño -= dt;
         }
+        if (this.tiempoInvulnerabilidad > 0) {
+            this.tiempoInvulnerabilidad = Math.max(0, this.tiempoInvulnerabilidad - dt);
+        }
+        if (this.esperaDisparo > 0) {
+            this.esperaDisparo = Math.max(0, this.esperaDisparo - dt);
+        }
         this.tiempo += dt * (1 / 60);
+        this.arma.ultimoDisparo += dt;
+        return false;
+    }
 
-        const friccionBase = this.enElSuelo ? FRICCION_SUELO : FRICCION_AIRE;
-        this.velocidad.x *= Math.pow(friccionBase, dt);
+    _procesarMovimiento(_dt, _plataformas) {}
 
-        if (Math.abs(this.velocidad.x) < 0.1) this.velocidad.x = 0;
+    _integrarFisica(dt, plataformas) {
+        let dx;
+        if (this._acelerando) {
+            dx = this.velocidad.x * dt;
+        } else {
+            const lnFric = this.enElSuelo ? LN_FRICCION_SUELO : LN_FRICCION_AIRE;
+            const factor = dt === 1 ? (this.enElSuelo ? FRICCION_SUELO : FRICCION_AIRE) : Math.exp(lnFric * dt);
+            dx = this.velocidad.x * ((factor - 1) / lnFric);
+            this.velocidad.x *= factor;
+            if (Math.abs(this.velocidad.x) < 0.1) this.velocidad.x = 0;
+        }
 
-        this.posicion.x += this.velocidad.x * dt;
-        this.chequearColisionesHorizontales(plataformas);
+        this.posicion.x += dx;
+        this.chequearColisionesHorizontales(plataformas, dx);
 
-        this.velocidad.y = Math.min(this.velocidad.y + GRAVEDAD * dt, VEL_CAIDA_MAX);
-        const pasosY = Math.max(1, Math.ceil(Math.abs(this.velocidad.y * dt) / 15));
+        const vEstFinal = Math.min(this.velocidad.y + GRAVEDAD * dt, VEL_CAIDA_MAX);
+        const dyMaxEst = Math.max(Math.abs(this.velocidad.y), Math.abs(vEstFinal)) * dt;
+        const pasosY = dyMaxEst <= 15 ? 1 : Math.ceil(dyMaxEst / 15);
         const pasoDtY = dt / pasosY;
         for (let paso = 0; paso < pasosY; paso++) {
-            this.posicion.y += this.velocidad.y * pasoDtY;
+            const vInicio = this.velocidad.y;
+            const vFin = Math.min(vInicio + GRAVEDAD * pasoDtY, VEL_CAIDA_MAX);
+            let dy;
+            if (vInicio < VEL_CAIDA_MAX && vFin === VEL_CAIDA_MAX) {
+                const tCap = (VEL_CAIDA_MAX - vInicio) / GRAVEDAD;
+                dy = vInicio * tCap + 0.5 * GRAVEDAD * tCap * tCap + VEL_CAIDA_MAX * (pasoDtY - tCap);
+            } else {
+                dy = 0.5 * (vInicio + vFin) * pasoDtY;
+            }
+            this.velocidad.y = vFin;
+            this.posicion.y += dy;
             this.chequearColisionesVerticales(plataformas);
-            if (this.velocidad.y === 0) break;
+            if (this.enElSuelo) break;
         }
 
         this.aplicarLimitesDelMundo();
+    }
 
+    _actualizarAnimacion(dt) {
+        const hombro = this.obtenerHombro();
+        this.orientacion = this.apuntado.x >= hombro.x ? 1 : -1;
+
+        const rapidezX = Math.abs(this.velocidad.x);
+        const factorSuavizado = 1 - Math.exp(LN_SUAVIZADO_ANIM * dt);
+
+        const objetivoCarrera = this.enElSuelo && rapidezX > 0.35
+            ? Math.min(1, rapidezX / 2.2)
+            : 0;
+        const objetivoAire = this.enElSuelo ? 0 : 1;
+
+        this.intensidadCarrera += (objetivoCarrera - this.intensidadCarrera) * factorSuavizado;
+        if (this.intensidadCarrera < 0.005) this.intensidadCarrera = 0;
+
+        this.intensidadAire += (objetivoAire - this.intensidadAire) * factorSuavizado;
+        if (this.intensidadAire < 0.005) this.intensidadAire = 0;
+
+        if (this.enElSuelo && rapidezX > 0.05) {
+            this.faseCarrera = ((this.faseCarrera + this.velocidad.x * this.orientacion * 0.065 * dt) % DOS_PI + DOS_PI) % DOS_PI;
+        }
+    }
+
+    _procesarAcciones(_dt, _plataformas) {}
+
+    _mantenerApuntado() {}
+
+    actualizar(dt, plataformas) {
+        if (this._actualizarEstadoBase(dt)) return;
+        this._procesarMovimiento(dt, plataformas);
+        this._integrarFisica(dt, plataformas);
+        this._actualizarAnimacion(dt);
+        this._procesarAcciones(dt, plataformas);
+    }
+
+    actualizarCamaraLenta(dt, plataformas) {
+        if (this.muerto) return;
+        if (this.tiempoFlashDaño > 0) {
+            this.tiempoFlashDaño = Math.max(0, this.tiempoFlashDaño - dt);
+        }
+        if (this.tiempoInvulnerabilidad > 0) {
+            this.tiempoInvulnerabilidad = Math.max(0, this.tiempoInvulnerabilidad - dt);
+        }
+        this.tiempo += dt * (1 / 60);
         this.arma.ultimoDisparo += dt;
+        this._acelerando = false;
+        this._integrarFisica(dt, plataformas);
+        this._actualizarAnimacion(dt);
+        this._mantenerApuntado();
     }
 
     aplicarLimitesDelMundo() {
-        // Muros laterales invisibles: el jugador no puede salir del mapa
         if (this.posicion.x < 0) {
             this.posicion.x = 0;
             this.velocidad.x = 0;
@@ -509,14 +825,11 @@ export class Entidad {
             this.bloqueadoHorizontal = true;
         }
 
-        // Límite superior del mapa
         if (this.posicion.y < 0) {
             this.posicion.y = 0;
             this.velocidad.y = 0;
         }
 
-        // Sin muerte por caída: si una entidad cae al vacío por debajo del mapa,
-        // se la reposiciona sobre el suelo principal (cuyo tope está en MAPA_ALTO - 50).
         if (this.posicion.y > MAPA_ALTO + 100) {
             this.posicion.y = MAPA_ALTO - 50 - this.alto;
             this.velocidad.y = 0;
@@ -524,17 +837,34 @@ export class Entidad {
         }
     }
 
-    chequearColisionesHorizontales(plataformas) {
+    chequearColisionesHorizontales(plataformas, dx = this.velocidad.x) {
         this.bloqueadoHorizontal = false;
-        for (const plataforma of plataformas) {
-            if (this.posicion.y + this.alto > plataforma.posicion.y &&
-                this.posicion.y < plataforma.posicion.y + plataforma.alto &&
-                this.posicion.x + this.ancho > plataforma.posicion.x &&
-                this.posicion.x < plataforma.posicion.x + plataforma.ancho) {
-                if (this.velocidad.x > 0) {
-                    this.posicion.x = plataforma.posicion.x - this.ancho;
-                } else if (this.velocidad.x < 0) {
-                    this.posicion.x = plataforma.posicion.x + plataforma.ancho;
+        const dirX = dx !== 0 ? dx : this.velocidad.x;
+
+        if (this.posicion.x < 0) {
+            this.posicion.x = 0;
+            this.velocidad.x = 0;
+            this.bloqueadoHorizontal = true;
+        } else if (this.posicion.x + this.ancho > MAPA_ANCHO) {
+            this.posicion.x = MAPA_ANCHO - this.ancho;
+            this.velocidad.x = 0;
+            this.bloqueadoHorizontal = true;
+        }
+
+        const py = this.posicion.y;
+        const pyFin = py + this.alto;
+        const ancho = this.ancho;
+
+        for (let i = 0, len = plataformas.length; i < len; i++) {
+            const plat = plataformas[i];
+            const platY = plat.posicion.y;
+            if (pyFin <= platY || py >= platY + plat.alto) continue;
+            const platX = plat.posicion.x;
+            if (this.posicion.x + ancho > platX && this.posicion.x < platX + plat.ancho) {
+                if (dirX > 0) {
+                    this.posicion.x = platX - ancho;
+                } else if (dirX < 0) {
+                    this.posicion.x = platX + plat.ancho;
                 }
                 this.velocidad.x = 0;
                 this.bloqueadoHorizontal = true;
@@ -544,93 +874,171 @@ export class Entidad {
 
     chequearColisionesVerticales(plataformas) {
         this.enElSuelo = false;
-        for (const plataforma of plataformas) {
-            if (this.posicion.y + this.alto > plataforma.posicion.y &&
-                this.posicion.y < plataforma.posicion.y + plataforma.alto &&
-                this.posicion.x + this.ancho > plataforma.posicion.x &&
-                this.posicion.x < plataforma.posicion.x + plataforma.ancho) {
+        const px = this.posicion.x;
+        const pxFin = px + this.ancho;
+        const alto = this.alto;
+
+        for (let i = 0, len = plataformas.length; i < len; i++) {
+            const plat = plataformas[i];
+            const platX = plat.posicion.x;
+            if (pxFin <= platX || px >= platX + plat.ancho) continue;
+            const platY = plat.posicion.y;
+            if (this.posicion.y + alto > platY && this.posicion.y < platY + plat.alto) {
                 if (this.velocidad.y > 0) {
-                    this.posicion.y = plataforma.posicion.y - this.alto;
+                    this.posicion.y = platY - alto;
                     this.velocidad.y = 0;
                     this.enElSuelo = true;
                 } else if (this.velocidad.y < 0) {
-                    this.posicion.y = plataforma.posicion.y + plataforma.alto;
+                    this.posicion.y = platY + plat.alto;
                     this.velocidad.y = 0;
                 }
             }
         }
     }
 
+    saltar() {
+        if (this.muerto || !this.enElSuelo) return false;
+        this.velocidad.y = VEL_SALTO;
+        audio.reproducirSalto(this.posicion.x + this.ancho * 0.5);
+        return true;
+    }
+
+    _crearChispasBorde(x, y) {
+        const cx = x < 0 ? 0 : x > MAPA_ANCHO ? MAPA_ANCHO : x;
+        const cy = y < 0 ? 0 : y > MAPA_ALTO ? MAPA_ALTO : y;
+        audio.reproducirImpactoPlataforma(cx);
+        if (!this._listaParticulas) return;
+        const cant = Math.max(1, Math.round(5 * this._escalaParticulas));
+        for (let j = 0; j < cant; j++) {
+            Particula.crear(this._listaParticulas, cx, cy, Math.random() * 2, 'white');
+        }
+    }
+
     disparar(plataformas = null, daño = undefined, desviacion = 0) {
-        if (this.arma.ultimoDisparo > this.arma.cadencia) {
-            this.arma.ultimoDisparo = 0;
+        if (this.esperaDisparo > 0) return;
+        if (this.arma.ultimoDisparo >= this.arma.cadencia) {
+            this.arma.ultimoDisparo = this.arma.ultimoDisparo >= this.arma.cadencia * 2
+                ? 0
+                : this.arma.ultimoDisparo - this.arma.cadencia;
             const hombro = this.obtenerHombro();
-            const angulo = Math.atan2(this.apuntado.y - hombro.y, this.apuntado.x - hombro.x) + desviacion;
+            const hx = hombro.x;
+            const hy = hombro.y;
+            const angulo = Math.atan2(this.apuntado.y - hy, this.apuntado.x - hx) + desviacion;
 
             const dirX = Math.cos(angulo);
             const dirY = Math.sin(angulo);
 
-            // Evitar que el cañón atraviese plataformas o entidades a quemarropa
-            const dañoFinal = daño !== undefined ? daño : 10;
-            const pasos = 8;
-            const radioProyectil = 5;
-            for (let s = 0; s <= pasos; s++) {
-                const dist = (this.arma.longitudCanon * s) / pasos;
-                const px = hombro.x + dirX * dist;
-                const py = hombro.y + dirY * dist;
+            this.tiempoInvulnerabilidad = 0;
+            audio.reproducirDisparo({ x: hx, tono: this.tonoArma });
 
-                if (s > 0 && plataformas) {
-                    for (const plat of plataformas) {
-                        if (px + radioProyectil > plat.posicion.x && px - radioProyectil < plat.posicion.x + plat.ancho &&
-                            py + radioProyectil > plat.posicion.y && py - radioProyectil < plat.posicion.y + plat.alto) {
-                            if (this._listaParticulas) {
-                                for (let j = 0; j < 5; j++) {
-                                    this._listaParticulas.push(new Particula({ x: px, y: py, radio: Math.random() * 2, color: 'white' }));
-                                }
-                            }
-                            return;
-                        }
+            const dañoFinal = daño !== undefined ? daño : 10;
+            const largoCanon = this.arma.longitudCanon;
+            const salidaX = hx + dirX * largoCanon;
+            const salidaY = hy + dirY * largoCanon;
+
+            // Broad-phase AABB del cañón para evitar comprobar plataformas/entidades lejanas
+            const canonMinX = (hx < salidaX ? hx : salidaX) - RADIO_PROYECTIL;
+            const canonMaxX = (hx > salidaX ? hx : salidaX) + RADIO_PROYECTIL;
+            const canonMinY = (hy < salidaY ? hy : salidaY) - RADIO_PROYECTIL;
+            const canonMaxY = (hy > salidaY ? hy : salidaY) + RADIO_PROYECTIL;
+
+            const tocaBorde = salidaX < 0 || salidaX > MAPA_ANCHO || salidaY < 0 || salidaY > MAPA_ALTO;
+
+            let hayPlatCerca = false;
+            if (plataformas) {
+                for (let i = 0, len = plataformas.length; i < len; i++) {
+                    const plat = plataformas[i];
+                    if (canonMaxX > plat.posicion.x && canonMinX < plat.posicion.x + plat.ancho &&
+                        canonMaxY > plat.posicion.y && canonMinY < plat.posicion.y + plat.alto) {
+                        hayPlatCerca = true;
+                        break;
                     }
                 }
+            }
 
-                if (this.objetivos && this.objetivos.length > 0) {
-                    for (const obj of this.objetivos) {
-                        if (obj && obj !== this && !obj.muerto &&
-                            px + radioProyectil > obj.posicion.x && px - radioProyectil < obj.posicion.x + obj.ancho &&
-                            py + radioProyectil > obj.posicion.y && py - radioProyectil < obj.posicion.y + obj.alto) {
-                            if (this._listaParticulas) {
-                                for (let j = 0; j < 4; j++) {
-                                    this._listaParticulas.push(new Particula({ x: px, y: py, radio: Math.random() * 2 + 1, color: obj.colorBase }));
-                                }
+            let hayObjCerca = false;
+            const objetivos = this.objetivos;
+            if (objetivos && objetivos.length > 0) {
+                for (let i = 0, len = objetivos.length; i < len; i++) {
+                    const obj = objetivos[i];
+                    if (obj && !obj.muerto && obj.tiempoInvulnerabilidad <= 0 &&
+                        canonMaxX > obj.posicion.x && canonMinX < obj.posicion.x + obj.ancho &&
+                        canonMaxY > obj.posicion.y && canonMinY < obj.posicion.y + obj.alto) {
+                        hayObjCerca = true;
+                        break;
+                    }
+                }
+            }
+
+            if (tocaBorde || hayPlatCerca || hayObjCerca) {
+                const pasos = 8;
+                const invPasos = largoCanon / pasos;
+                for (let s = 0; s <= pasos; s++) {
+                    const dist = s * invPasos;
+                    const px = hx + dirX * dist;
+                    const py = hy + dirY * dist;
+
+                    if (s > 0 && (px < 0 || px > MAPA_ANCHO || py < 0 || py > MAPA_ALTO)) {
+                        this._crearChispasBorde(px, py);
+                        return;
+                    }
+
+                    if (s > 0 && hayPlatCerca) {
+                        for (let i = 0, len = plataformas.length; i < len; i++) {
+                            const plat = plataformas[i];
+                            if (px + RADIO_PROYECTIL > plat.posicion.x && px - RADIO_PROYECTIL < plat.posicion.x + plat.ancho &&
+                                py + RADIO_PROYECTIL > plat.posicion.y && py - RADIO_PROYECTIL < plat.posicion.y + plat.alto) {
+                                this._crearChispasBorde(px, py);
+                                return;
                             }
-                            obj.recibirDaño(dañoFinal, this);
-                            return;
+                        }
+                    }
+
+                    if (hayObjCerca) {
+                        for (let i = 0, len = objetivos.length; i < len; i++) {
+                            const obj = objetivos[i];
+                            if (obj && !obj.muerto && obj.tiempoInvulnerabilidad <= 0 && this.esEnemigo(obj) &&
+                                px + RADIO_PROYECTIL > obj.posicion.x && px - RADIO_PROYECTIL < obj.posicion.x + obj.ancho &&
+                                py + RADIO_PROYECTIL > obj.posicion.y && py - RADIO_PROYECTIL < obj.posicion.y + obj.alto) {
+                                if (this._listaParticulas) {
+                                    const cant = Math.max(1, Math.round(4 * this._escalaParticulas));
+                                    for (let j = 0; j < cant; j++) {
+                                        Particula.crear(this._listaParticulas, px, py, Math.random() * 2 + 1, obj.colorBase);
+                                    }
+                                }
+                                obj.recibirDaño(dañoFinal, this);
+                                return;
+                            }
                         }
                     }
                 }
             }
 
-            const velX = dirX * VEL_PROYECTIL;
-            const velY = dirY * VEL_PROYECTIL;
+            if (tocaBorde) {
+                this._crearChispasBorde(salidaX, salidaY);
+                return;
+            }
 
             if (this.arma.listaProyectiles) {
-                this.arma.listaProyectiles.push(new Proyectil({
-                    x: hombro.x + dirX * this.arma.longitudCanon,
-                    y: hombro.y + dirY * this.arma.longitudCanon,
-                    velX,
-                    velY,
-                    color: 'yellow',
+                Proyectil.crear(this.arma.listaProyectiles, {
+                    x: salidaX,
+                    y: salidaY,
+                    velX: dirX * VEL_PROYECTIL,
+                    velY: dirY * VEL_PROYECTIL,
+                    color: this.colorProyectil || 'yellow',
+                    colorBorde: this.colorProyectil ? this.colorBase : null,
                     propietario: this,
                     daño: dañoFinal
-                }));
+                });
             }
         }
     }
 
     recibirDaño(daño, autor) {
-        if (this.muerto) return;
+        if (this.muerto || this.tiempoInvulnerabilidad > 0) return;
         this.salud -= daño;
         this.tiempoFlashDaño = 6;
+        audio.reproducirImpactoEntidad(this.posicion.x + this.ancho * 0.5);
         if (this.salud <= 0) {
             this.salud = 0;
             this.morir(autor);
@@ -639,25 +1047,22 @@ export class Entidad {
 
     morir(asesino) {
         this.muerto = true;
+        this.muertes++;
         this.tiempoReaparicion = 180;
+        audio.reproducirMuerte(this.posicion.x + this.ancho * 0.5);
 
-        for (let i = 0; i < 30; i++) {
-            this._crearParticulaMuerte();
+        if (this._listaParticulas) {
+            const cant = Math.max(8, Math.round(30 * this._escalaParticulas));
+            const cx = this.posicion.x + this.ancho * 0.5;
+            const cy = this.posicion.y + this.alto * 0.5;
+            for (let i = 0; i < cant; i++) {
+                Particula.crear(this._listaParticulas, cx, cy, Math.random() * 3 + 1, this.colorBase);
+            }
         }
 
         if (this.callbackMuerte) {
-            this.callbackMuerte(asesino);
+            this.callbackMuerte(asesino, this);
         }
-    }
-
-    _crearParticulaMuerte() {
-        if (!this._listaParticulas) return;
-        this._listaParticulas.push(new Particula({
-            x: this.posicion.x + this.ancho / 2,
-            y: this.posicion.y + this.alto / 2,
-            radio: Math.random() * 3 + 1,
-            color: this.colorBase
-        }));
     }
 
     reaparecer(puntosDeReaparicion = this.puntosDeReaparicion) {
@@ -665,7 +1070,73 @@ export class Entidad {
         this.salud = this.saludMaxima;
         const puntos = puntosDeReaparicion || this.puntosDeReaparicion;
         if (puntos && puntos.length > 0) {
-            const punto = puntos[Math.floor(Math.random() * puntos.length)];
+            const halfW = this.ancho * 0.5;
+            const halfH = this.alto * 0.5;
+            const objetivos = this.objetivos || [];
+            const rivales = [];
+            for (let i = 0; i < objetivos.length; i++) {
+                const obj = objetivos[i];
+                if (obj && obj !== this && !obj.muerto) rivales.push(obj);
+            }
+
+            let candidatos = puntos;
+            if (rivales.length > 0) {
+                const DIST_SEGURA_SQ = 300 * 300;
+                const seguros = [];
+                let mejorDistSq = -1;
+                let mejores = [];
+
+                for (let i = 0; i < puntos.length; i++) {
+                    const p = puntos[i];
+                    const cx = p.x + halfW;
+                    const cy = p.y + halfH;
+                    let minDistSq = Infinity;
+                    for (let j = 0; j < rivales.length; j++) {
+                        const r = rivales[j];
+                        const dx = cx - (r.posicion.x + r.ancho * 0.5);
+                        const dy = cy - (r.posicion.y + r.alto * 0.5);
+                        const dSq = dx * dx + dy * dy;
+                        if (dSq < minDistSq) minDistSq = dSq;
+                    }
+                    if (minDistSq >= DIST_SEGURA_SQ) {
+                        seguros.push(p);
+                    } else if (seguros.length === 0) {
+                        if (minDistSq > mejorDistSq) {
+                            mejorDistSq = minDistSq;
+                            mejores = [p];
+                        } else if (minDistSq === mejorDistSq) {
+                            mejores.push(p);
+                        }
+                    }
+                }
+                candidatos = seguros.length > 0 ? seguros : mejores;
+            }
+
+            if (this.todasLasEntidades && candidatos.length > 1) {
+                const libres = [];
+                const DIST_LIBRE_SQ = 60 * 60;
+                const todas = this.todasLasEntidades;
+                for (let i = 0; i < candidatos.length; i++) {
+                    const p = candidatos[i];
+                    const cx = p.x + halfW;
+                    const cy = p.y + halfH;
+                    let libre = true;
+                    for (let j = 0; j < todas.length; j++) {
+                        const ent = todas[j];
+                        if (!ent || ent === this || ent.muerto) continue;
+                        const dx = cx - (ent.posicion.x + ent.ancho * 0.5);
+                        const dy = cy - (ent.posicion.y + ent.alto * 0.5);
+                        if (dx * dx + dy * dy < DIST_LIBRE_SQ) {
+                            libre = false;
+                            break;
+                        }
+                    }
+                    if (libre) libres.push(p);
+                }
+                if (libres.length > 0) candidatos = libres;
+            }
+
+            const punto = candidatos[(Math.random() * candidatos.length) | 0];
             this.posicion.x = punto.x;
             this.posicion.y = punto.y;
         }
@@ -673,7 +1144,15 @@ export class Entidad {
         this.velocidad.y = 0;
         this.enElSuelo = true;
         this.bloqueadoHorizontal = false;
+        this._acelerando = false;
         this.tiempoFlashDaño = 0;
-        this.arma.ultimoDisparo = this.arma.cadencia + 1;
+        this.faseCarrera = 0;
+        this.intensidadCarrera = 0;
+        this.intensidadAire = 0;
+        this.tiempoInvulnerabilidad = 90;
+        this.esperaDisparo = 15;
+        this.arma.ultimoDisparo = this.arma.cadencia;
+        this._mantenerApuntado();
+        audio.reproducirReaparicion(this.posicion.x + this.ancho * 0.5);
     }
 }

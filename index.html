@@ -2,56 +2,183 @@
 <html lang="es">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#0d1520">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <title>Homenaje Armor Mayhem</title>
     <link rel="icon" type="image/png" href="favicon.png">
-    <link rel="stylesheet" href="estilos.css">
+    <link rel="stylesheet" href="estilos.css?v=8.0">
 </head>
 <body>
     <div id="pantallaInicio" class="pantalla-superpuesta">
-        <h1>Armor Mayhem</h1>
-        <h2>Homenaje</h2>
-        <div id="selectorModo">
-            <h3>Modo de juego</h3>
-            <button class="boton-modo seleccionado" data-modo="1j">1 Jugador</button>
-            <button class="boton-modo" data-modo="2j">2 Jugadores</button>
-        </div>
-        <div id="selectorDificultad">
-            <h3>Dificultad</h3>
-            <button class="boton-dificultad" data-dificultad="facil">Fácil</button>
-            <button class="boton-dificultad seleccionado" data-dificultad="medio">Medio</button>
-            <button class="boton-dificultad" data-dificultad="dificil">Difícil</button>
-        </div>
-        <div id="controlesInfo">
-            <h3>Controles</h3>
-            <div class="controles-columnas">
-                <div id="controlesJ1">
-                    <p><strong>P1</strong></p>
-                    <p>Moverse: <span>[A] [D]</span></p>
-                    <p>Saltar: <span>[W]</span></p>
-                    <p>Apuntar: <span id="p1ApuntarInfo">Ratón</span></p>
-                    <p>Disparar: <span id="p1DispararInfo">Clic izquierdo</span></p>
+        <div class="marco-consola">
+            <div class="consola-tactica">
+                <header class="cabecera-titulo">
+                    <h1>ARMOR MAYHEM</h1>
+                    <div class="subtitulo-wrap">
+                        <span class="linea-deco"></span>
+                        <h2>HOMENAJE</h2>
+                        <span class="linea-deco"></span>
+                    </div>
+                </header>
+
+                <div id="selectorModo">
+                    <h3>Modo de juego</h3>
+                    <div class="grupo-modos">
+                        <span class="etiqueta-grupo">Duelo</span>
+                        <div class="fila-botones">
+                            <button class="boton-modo seleccionado" data-modo="1j">1 Jugador</button>
+                            <button class="boton-modo" data-modo="2j">2 Jugadores</button>
+                        </div>
+                    </div>
+                    <div class="grupo-modos">
+                        <span class="etiqueta-grupo">Equipos</span>
+                        <div class="fila-botones">
+                            <button class="boton-modo" data-modo="2v2">2 VS 2</button>
+                            <button class="boton-modo" data-modo="3v3">3 VS 3</button>
+                            <button class="boton-modo" data-modo="4v4">4 VS 4</button>
+                        </div>
+                    </div>
+                    <div class="grupo-modos">
+                        <span class="etiqueta-grupo">Todos contra todos</span>
+                        <div class="fila-botones">
+                            <button class="boton-modo boton-modo-compacto" data-modo="ffa3">3</button>
+                            <button class="boton-modo boton-modo-compacto" data-modo="ffa4">4</button>
+                            <button class="boton-modo boton-modo-compacto" data-modo="ffa5">5</button>
+                            <button class="boton-modo boton-modo-compacto" data-modo="ffa6">6</button>
+                            <button class="boton-modo boton-modo-compacto" data-modo="ffa7">7</button>
+                            <button class="boton-modo boton-modo-compacto" data-modo="ffa8">8</button>
+                        </div>
+                    </div>
+                    <p id="resumenModo" class="resumen-modo">Meta: 5 bajas</p>
                 </div>
-                <div id="controlesJ2">
-                    <p><strong>P2</strong></p>
-                    <p>Moverse: <span>[J] [L]</span></p>
-                    <p>Saltar: <span>[I]</span></p>
-                    <p>Apuntar: <span>[U] antihorario / [O] horario</span></p>
-                    <p>Disparar: <span>[K]</span></p>
+
+                <div id="selectorDificultad">
+                    <h3>Dificultad</h3>
+                    <div class="fila-dificultad">
+                        <button class="boton-dificultad" data-dificultad="facil">Fácil</button>
+                        <button class="boton-dificultad seleccionado" data-dificultad="medio">Medio</button>
+                        <button class="boton-dificultad" data-dificultad="dificil">Difícil</button>
+                    </div>
                 </div>
+
+                <div id="controlesInfo">
+                    <h3>Controles</h3>
+                    <div id="controlesColumnas" class="controles-columnas">
+                        <div id="controlesJ1" class="tarjeta-controles">
+                            <p class="titulo-jugador titulo-p1"><strong>Jugador 1</strong></p>
+                            <p>Moverse <span id="p1MoverInfo">[A] [D]</span></p>
+                            <p>Saltar <span id="p1SaltarInfo">[W]</span></p>
+                            <p>Apuntar <span id="p1ApuntarInfo">Ratón</span></p>
+                            <p>Disparar <span id="p1DispararInfo">Clic izquierdo</span></p>
+                        </div>
+                        <div id="contenedorJ2" class="contenedor-j2" aria-hidden="true">
+                            <div id="controlesJ2" class="tarjeta-controles">
+                                <p class="titulo-jugador titulo-p2"><strong>Jugador 2</strong></p>
+                                <p>Moverse <span id="p2MoverInfo">[J] [L]</span></p>
+                                <p>Saltar <span id="p2SaltarInfo">[I]</span></p>
+                                <p>Apuntar <span id="p2ApuntarInfo">[U] / [O]</span></p>
+                                <p>Disparar <span id="p2DispararInfo">[K]</span></p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <button id="botonJugar" class="boton">▶ JUGAR</button>
             </div>
         </div>
-        <button id="botonJugar" class="boton">JUGAR</button>
     </div>
 
     <canvas id="gameCanvas"></canvas>
 
-    <div id="pantallaGameOver" class="pantalla-superpuesta">
-        <h1 id="textoResultado"></h1>
-        <p id="textoPuntos"></p>
-        <button id="botonReiniciar" class="boton">VOLVER A JUGAR</button>
+    <div id="controlesTactiles" class="controles-tactiles" aria-hidden="true">
+        <div class="hud-tactil-1j">
+            <div class="zona-tactil zona-izquierda-1j">
+                <div id="stickMovP1" class="joystick-base joystick-mov" role="slider" aria-label="Mover personaje">
+                    <span class="stick-flecha flecha-arr">▲</span>
+                    <span class="stick-flecha flecha-izq">◀</span>
+                    <span class="stick-flecha flecha-der">▶</span>
+                    <div class="joystick-perilla"></div>
+                </div>
+            </div>
+
+            <div class="zona-tactil zona-derecha-1j">
+                <button id="btnSaltarP1" class="boton-salto-tactil" type="button" aria-label="Saltar">
+                    <span class="icono-salto">▲</span>
+                    <span class="texto-salto">SALTAR</span>
+                </button>
+                <div id="stickMiraP1" class="joystick-base joystick-mira" role="slider" aria-label="Apuntar y disparar">
+                    <span class="mira-cruz cruz-h"></span>
+                    <span class="mira-cruz cruz-v"></span>
+                    <div class="joystick-perilla perilla-mira"></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="hud-tactil-2j">
+            <div class="grupo-2j grupo-p1">
+                <div class="cabecera-2j">
+                    <span class="badge-2j badge-p1">J1</span>
+                    <button id="btnSaltar2J_P1" class="boton-salto-2j boton-salto-p1" type="button" aria-label="Saltar Jugador 1">▲</button>
+                </div>
+                <div class="par-sticks-2j">
+                    <div id="stickMov2J_P1" class="joystick-base joystick-2j joystick-p1" role="slider" aria-label="Mover Jugador 1">
+                        <span class="stick-flecha flecha-arr">▲</span>
+                        <span class="stick-flecha flecha-izq">◀</span>
+                        <span class="stick-flecha flecha-der">▶</span>
+                        <div class="joystick-perilla"></div>
+                    </div>
+                    <div id="stickMira2J_P1" class="joystick-base joystick-2j joystick-mira joystick-p1" role="slider" aria-label="Apuntar y disparar Jugador 1">
+                        <span class="mira-cruz cruz-h"></span>
+                        <span class="mira-cruz cruz-v"></span>
+                        <div class="joystick-perilla perilla-mira"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="grupo-2j grupo-p2">
+                <div class="cabecera-2j">
+                    <span class="badge-2j badge-p2">J2</span>
+                    <button id="btnSaltar2J_P2" class="boton-salto-2j boton-salto-p2" type="button" aria-label="Saltar Jugador 2">▲</button>
+                </div>
+                <div class="par-sticks-2j">
+                    <div id="stickMov2J_P2" class="joystick-base joystick-2j joystick-p2" role="slider" aria-label="Mover Jugador 2">
+                        <span class="stick-flecha flecha-arr">▲</span>
+                        <span class="stick-flecha flecha-izq">◀</span>
+                        <span class="stick-flecha flecha-der">▶</span>
+                        <div class="joystick-perilla"></div>
+                    </div>
+                    <div id="stickMira2J_P2" class="joystick-base joystick-2j joystick-mira joystick-p2" role="slider" aria-label="Apuntar y disparar Jugador 2">
+                        <span class="mira-cruz cruz-h"></span>
+                        <span class="mira-cruz cruz-v"></span>
+                        <div class="joystick-perilla perilla-mira"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="barra-utilidad-tactil">
+            <button id="btnMenuTactil" class="boton-utilidad-tactil" type="button" title="Volver al inicio" aria-label="Volver al inicio">⌂</button>
+            <button id="btnAudioTactil" class="boton-utilidad-tactil" type="button" title="Silenciar o activar sonido" aria-label="Silenciar sonido" aria-pressed="false">🔊</button>
+            <button id="btnFullscreenTactil" class="boton-utilidad-tactil" type="button" title="Pantalla completa" aria-label="Pantalla completa" aria-pressed="false">⛶</button>
+        </div>
     </div>
 
-    <script type="module" src="js/main.js?v=4.0"></script>
+    <button id="botonAudio" class="boton-audio" type="button" title="Silenciar o activar sonido (M)" aria-label="Silenciar sonido" aria-pressed="false">🔊 Sonido [M]</button>
+
+    <div id="pantallaGameOver" class="pantalla-superpuesta">
+        <div class="marco-consola marco-gameover">
+            <div class="consola-tactica consola-gameover">
+                <h1 id="textoResultado"></h1>
+                <p id="textoPuntos"></p>
+                <div id="tablaResultados" class="tabla-resultados"></div>
+                <button id="botonInicio" class="boton">VOLVER AL INICIO</button>
+            </div>
+        </div>
+    </div>
+
+    <script type="module" src="js/main.js?v=8.0"></script>
 </body>
 </html>

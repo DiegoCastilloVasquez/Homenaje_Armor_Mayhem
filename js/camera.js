@@ -1,7 +1,7 @@
 // ============================================================
-// CLASE CÁMARA
+// CLASE CÁMARA (con zoom adaptativo para celulares y reserva táctil)
 // ============================================================
-import { MAPA_ANCHO, MAPA_ALTO } from './constants.js?v=4.0';
+import { MAPA_ANCHO, MAPA_ALTO, MARGEN_BORDE_CAMARA } from './constants.js?v=8.0';
 
 export class Camara {
     constructor() {
@@ -10,11 +10,22 @@ export class Camara {
         this.zoom = 1;
     }
 
-    actualizar(jugador, jugador2, lienzo, modoJuego) {
-        if (!jugador) return;
+    actualizar(jugador, jugador2, lienzo, modoJuego, opciones = {}) {
+        if (!jugador || !lienzo || lienzo.width <= 0 || lienzo.height <= 0) return;
+
+        const reservaInferior = Math.max(0, opciones.reservaInferior || 0);
+        const altoUtilPantalla = Math.max(180, lienzo.height - reservaInferior);
+        const anchoTotal = MAPA_ANCHO + MARGEN_BORDE_CAMARA * 2;
+
+        // En pantallas compactas (móviles/tablets), ajustar el zoom para mantener
+        // un campo de visión justo y legible sin afectar pantallas de escritorio.
+        const esRetrato = lienzo.height > lienzo.width;
+        const zoomPorAncho = lienzo.width / (esRetrato ? 720 : 940);
+        const zoomPorAlto = altoUtilPantalla / 600;
+        const zoomBase = Math.max(0.46, Math.min(1, zoomPorAncho, zoomPorAlto));
 
         let px, py;
-        this.zoom = 1;
+        this.zoom = zoomBase;
 
         if (modoJuego === '2j' && jugador2) {
             if (!jugador.muerto && !jugador2.muerto) {
@@ -28,8 +39,11 @@ export class Camara {
 
                 const anchoNecesario = (maxX - minX) + 320;
                 const altoNecesario = (maxY - minY) + 240;
-                const zoomMin = Math.min(lienzo.width / MAPA_ANCHO, lienzo.height / MAPA_ALTO, 1);
-                this.zoom = Math.max(zoomMin, Math.min(1, lienzo.width / anchoNecesario, lienzo.height / altoNecesario));
+                const zoomMin = Math.min(lienzo.width / anchoTotal, altoUtilPantalla / MAPA_ALTO, zoomBase);
+                this.zoom = Math.max(
+                    zoomMin,
+                    Math.min(zoomBase, lienzo.width / anchoNecesario, altoUtilPantalla / altoNecesario)
+                );
             } else if (!jugador2.muerto) {
                 px = jugador2.posicion.x + jugador2.ancho / 2;
                 py = jugador2.posicion.y + jugador2.alto / 2;
@@ -43,21 +57,22 @@ export class Camara {
         }
 
         const vistaAncho = lienzo.width / this.zoom;
-        const vistaAlto = lienzo.height / this.zoom;
+        const vistaAltoUtil = altoUtilPantalla / this.zoom;
 
         this.x = px - vistaAncho / 2;
-        this.y = py - vistaAlto / 2;
+        this.y = py - vistaAltoUtil / 2;
 
-        if (vistaAncho >= MAPA_ANCHO) {
+        if (vistaAncho >= anchoTotal) {
             this.x = (MAPA_ANCHO - vistaAncho) / 2;
         } else {
-            this.x = Math.max(0, Math.min(this.x, MAPA_ANCHO - vistaAncho));
+            this.x = Math.max(-MARGEN_BORDE_CAMARA, Math.min(this.x, MAPA_ANCHO + MARGEN_BORDE_CAMARA - vistaAncho));
         }
 
-        if (vistaAlto >= MAPA_ALTO) {
-            this.y = (MAPA_ALTO - vistaAlto) / 2;
+        if (vistaAltoUtil >= MAPA_ALTO) {
+            // Anclar el suelo sobre la zona útil (encima del panel táctil si existe)
+            this.y = MAPA_ALTO - vistaAltoUtil;
         } else {
-            this.y = Math.max(0, Math.min(this.y, MAPA_ALTO - vistaAlto));
+            this.y = Math.max(0, Math.min(this.y, MAPA_ALTO - vistaAltoUtil));
         }
     }
 }
